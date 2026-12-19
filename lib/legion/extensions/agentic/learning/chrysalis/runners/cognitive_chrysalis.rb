@@ -13,11 +13,8 @@ module Legion
                 Legion::Logging
               end
 
-              begin
-                include Legion::Extensions::Helpers::Lex
-              rescue StandardError => e
-                log.error "[cognitive_chrysalis] failed to include Helpers::Lex: #{e.class}: #{e.message}"
-              end
+              include Legion::Extensions::Helpers::Lex if Legion::Extensions.const_defined?(:Helpers, false) &&
+                                                          Legion::Extensions::Helpers.const_defined?(:Lex, false)
 
               def create_chrysalis(chrysalis_type: :silk, content: '', engine: nil, **)
                 engine ||= default_engine

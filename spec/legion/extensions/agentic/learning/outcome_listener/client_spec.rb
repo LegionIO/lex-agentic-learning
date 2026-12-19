@@ -59,17 +59,19 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client do
 
   describe '.reset!' do
     it 'clears all shared state' do
-      described_class.meta_client
-      described_class.scaffolding_client
-      described_class.learning_rate_client
+      previous_meta = described_class.meta_client
+      previous_scaffolding = described_class.scaffolding_client
+      previous_rate = described_class.learning_rate_client
       described_class.domain_map['test'] = 'id'
+      described_class.processed_outcomes['example'] = { success: true }
 
       described_class.reset!
 
       expect(described_class.domain_map).to eq({})
-      expect(described_class.instance_variable_get(:@meta_client)).to be_nil
-      expect(described_class.instance_variable_get(:@scaffolding_client)).to be_nil
-      expect(described_class.instance_variable_get(:@learning_rate_client)).to be_nil
+      expect(described_class.processed_outcomes).to be_empty
+      expect(described_class.meta_client).not_to equal(previous_meta)
+      expect(described_class.scaffolding_client).not_to equal(previous_scaffolding)
+      expect(described_class.learning_rate_client).not_to equal(previous_rate)
     end
   end
 end

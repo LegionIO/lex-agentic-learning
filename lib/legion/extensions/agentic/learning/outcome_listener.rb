@@ -1,3 +1,4 @@
 # frozen_string_literal: true
 
-require_relative 'outcome_listener/client'
+require 'legion/extensions/agentic/learning/outcome_listener/client'
+require 'legion/extensions/agentic/learning/outcome_listener/initiative_attempts'

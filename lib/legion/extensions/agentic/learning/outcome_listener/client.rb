@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'forwardable'
 require 'legion/extensions/agentic/learning/meta_learning/client'
 require 'legion/extensions/agentic/learning/scaffolding/client'
 require 'legion/extensions/agentic/learning/learning_rate/client'
@@ -13,45 +14,33 @@ module Legion
     module Agentic
       module Learning
         module OutcomeListener
-          class Client
-            include Runners::OutcomeListener
+          # Module dispatch and standalone clients share the same lock and models.
+          class ListenerState
+            attr_reader :outcome_mutex, :meta_client, :scaffolding_client, :learning_rate_client, :domain_map, :processed_outcomes
 
-            @outcome_mutex = Mutex.new
+            def initialize(**)
+              @outcome_mutex = Mutex.new
+              reset!
+            end
 
-            # rubocop:disable-next ThreadSafety/ClassInstanceVariable
-            class << self
-              attr_reader :outcome_mutex
-
-              def meta_client
-                @meta_client ||= Legion::Extensions::Agentic::Learning::MetaLearning::Client.new
-              end
-
-              def scaffolding_client
-                @scaffolding_client ||= Legion::Extensions::Agentic::Learning::Scaffolding::Client.new
-              end
-
-              def learning_rate_client
-                @learning_rate_client ||= Legion::Extensions::Agentic::Learning::LearningRate::Client.new
-              end
-
-              def domain_map
-                @domain_map ||= {}
-              end
-
-              def processed_outcomes
-                @processed_outcomes ||= {}
-              end
-
-              def reset!
-                outcome_mutex.synchronize do
-                  @meta_client = nil
-                  @scaffolding_client = nil
-                  @learning_rate_client = nil
-                  @domain_map = nil
-                  @processed_outcomes = nil
-                end
+            def reset!(**)
+              @outcome_mutex.synchronize do
+                @meta_client = Legion::Extensions::Agentic::Learning::MetaLearning::Client.new
+                @scaffolding_client = Legion::Extensions::Agentic::Learning::Scaffolding::Client.new
+                @learning_rate_client = Legion::Extensions::Agentic::Learning::LearningRate::Client.new
+                @domain_map = {}
+                @processed_outcomes = {}
               end
             end
+          end
+
+          class Client
+            include Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::OutcomeListener
+            extend SingleForwardable
+
+            @state = Legion::Extensions::Agentic::Learning::OutcomeListener::ListenerState.new
+            def_delegators :@state, :outcome_mutex, :meta_client, :scaffolding_client, :learning_rate_client,
+                           :domain_map, :processed_outcomes, :reset!
           end
         end
       end

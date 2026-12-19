@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.1.15] - 2026-12-18
+
+### Dependencies
+- Require `legion-logging` 1.5.0 or later for native exception reporting in standalone and hosted use.
+
+### Added
+- `Legion::Extensions::Agentic::Learning::OutcomeListener.initiative_attempts` connects prior private work to independent check results and explicit human benefit reports. Scope, evidence identity and ordering survive replay. Unverified work receives no benefit credit.
+
+### Changed
+- Require `legion-settings >= 1.4.5` to merge nested extension defaults without replacing configured values. Read publication policy from the extension settings and check the original event against the local Apollo visibility policy before writing.
+- The listener accepts task fields as keywords. Replayed attempts retain symbol keys across serialization.
+- Discover Apollo's local writer independently of the full client. A reference-only installation keeps the technical result without publishing a lesson.
+
+## [0.1.14] - 2026-12-18
+### Added
+- `Legion::Extensions::Agentic::Learning::Habit.forecast_follow_up` predicts a recurring human request after a task. It filters duplicate events and conversations, pauses on change and scores only prior forecasts with observed outcomes.
+- `Legion::Extensions::Agentic::Learning::PreferenceLearning.choose_strategy` ranks available actions for one task from distinct human decisions. It replays scoped evidence, revisions, direct rejections and comparisons and returns the supporting receipt IDs. Sparse or ambiguous evidence makes the learner abstain.
+- `Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::PreferenceEngine#record_feedback` scores one accepted or rejected action. `decay_all` accepts a per-decision rate while preserving the existing background decay default.
+
+### Fixed
+- Retain the 0.1.13 terminal task checks, shared listener state and bounded delivery deduplication when running from a local checkout. Mark lessons as technical evidence. Send eligible lessons only to private local Apollo storage and skip publication when the policy cannot be read.
+
 ## [0.1.13] - 2026-10-29
 ### Fixed
 - Accept framework keyword/module outcome dispatch and reject unknown statuses or missing task attribution without updating learning models.

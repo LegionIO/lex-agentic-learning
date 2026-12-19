@@ -40,6 +40,23 @@ RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning::Helper
     end
   end
 
+  describe '#record_feedback' do
+    it 'updates a single option without registering a pairwise comparison' do
+      other = opt_b_id
+      accepted = engine.record_feedback(option_id: opt_a_id, outcome: :accepted)
+      expect(accepted[:score]).to be > 0.5
+      expect(engine.record_feedback(option_id: opt_a_id, outcome: :rejected)[:score]).to be < accepted[:score]
+      expect(engine.to_h[:comparisons]).to eq(0)
+      expect(engine.to_h[:options].find { |opt| opt[:id] == other }[:times_seen]).to eq(0)
+    end
+
+    it 'rejects an unknown option or outcome without a vote' do
+      expect(engine.record_feedback(option_id: 'absent', outcome: :accepted)).to have_key(:error)
+      expect(engine.record_feedback(option_id: opt_a_id, outcome: :success)).to have_key(:error)
+      expect(engine.to_h[:options].first[:times_seen]).to eq(0)
+    end
+  end
+
   describe '#predict_preference' do
     it 'predicts winner after comparisons' do
       3.times { engine.record_comparison(winner_id: opt_a_id, loser_id: opt_b_id) }
@@ -123,6 +140,10 @@ RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning::Helper
   end
 
   describe '#decay_all' do
+    it 'checks the decay rate before changing any scores' do
+      expect { engine.decay_all(rate: 1.5) }.to raise_error(ArgumentError)
+    end
+
     it 'returns the count of options' do
       opt_a_id
       opt_b_id

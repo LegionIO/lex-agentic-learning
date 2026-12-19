@@ -1,0 +1,150 @@
+# frozen_string_literal: true
+
+RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning do
+  let(:task) { 'release_review' }
+  let(:options) { %w[compatibility rollback verification] }
+
+  def rated(id:, action: 'rollback', outcome: 'accepted', **extra)
+    { id: id, task: task, action: action, outcome: outcome, source: :human }.merge(extra)
+  end
+
+  def comparison(id:, winner: :rollback, loser: :compatibility, **extra)
+    { id: id, task: task, winner: winner, loser: loser }.merge(extra)
+  end
+
+  def choose(events:, **)
+    described_class.choose_strategy(task: task, options: options, evidence: events, **)
+  end
+
+  describe '.choose_strategy' do
+    it 'ranks only offered actions, and attributes each comparison to both sides' do
+      result = choose(events: [comparison(id: 'c1'), comparison(id: 'c2')])
+      expect(result).to include(status: :chosen, choice: 'rollback', evidence_ids: %w[c1 c2])
+      expect(result[:confidence]).to be_between(0, 1).exclusive
+      expect(result[:ranked]).to match([
+                                         include(action: 'rollback', wins: 2, losses: 0, evidence_ids: %w[c1 c2]),
+                                         include(action: 'verification', score: 0.5, wins: 0, losses: 0, evidence_ids: []),
+                                         include(action: 'compatibility', wins: 0, losses: 2, evidence_ids: %w[c1 c2])
+                                       ])
+    end
+
+    it 'learns a single accepted action without pretending unshown alternatives lost' do
+      result = choose(events: [rated(id: 'a'), rated(id: 'b')])
+      expect(result[:choice]).to eq('rollback')
+      expect(result[:ranked].drop(1)).to all(include(score: 0.5, wins: 0, losses: 0, evidence_ids: []))
+      expect(choose(events: [rated(id: 'a'), rated(id: 'b')], options: [:rollback])[:choice]).to eq('rollback')
+    end
+
+    it 'can explain why it has no preference' do
+      expect(choose(events: [])).to include(status: :abstained, choice: nil, confidence: 0.0, reason: :no_evidence, evidence_ids: [])
+      expect(choose(events: [rated(id: '1')])).to include(status: :abstained, choice: nil, reason: :insufficient_support)
+    end
+
+    it 'refuses unsupported options, tasks, self-comparisons, mixed forms and untraceable events' do
+      events = [
+        comparison(id: 1, winner: :unavailable), comparison(id: 2, loser: :unavailable),
+        comparison(id: 3, winner: :rollback, loser: :rollback), comparison(id: 4, outcome: :accepted),
+        comparison(id: 5, task: 'code_review'), rated(id: 6, action: :unavailable), rated(id: 7, task: nil),
+        rated(id: ' '), rated(id: nil), rated(id: []), rated(id: 8, 'id' => 9), nil, :bad
+      ]
+      expect(choose(events: events)).to include(reason: :no_evidence, evidence_ids: [])
+      expect(choose(events: [], options: [])[:reason]).to eq(:invalid_options)
+      expect(choose(events: [], options: ['untrusted sentence'])[:reason]).to eq(:invalid_options)
+      expect(choose(events: [], task: nil)[:reason]).to eq(:invalid_task)
+      expect(choose(events: nil)[:reason]).to eq(:invalid_evidence)
+    end
+
+    it 'does not treat a delivery, technical success, traffic or silence as a vote or decay clock' do
+      events = [rated(id: 'a'), rated(id: 'b')]
+      ignored = %i[delivered completed success failure observed pending neutral].map { |kind| rated(id: kind, outcome: kind) }
+      ignored.push(rated(id: 'x', source: :tool), comparison(id: 'y', source: :system), rated(id: 'z', outcome: nil))
+      expect(choose(events: events + (ignored * 100))).to eq(choose(events: events))
+    end
+
+    it 'counts every receipt at most once, even after a conflicting replay' do
+      event = comparison(id: 'first')
+      duplicate = comparison(id: 'first', winner: :compatibility, loser: :rollback)
+      expect(choose(events: [event, duplicate] * 50)).to eq(choose(events: [event]))
+    end
+
+    it 'removes superseded judgments even when an old receipt returns later' do
+      first = comparison(id: 'before')
+      corrected = comparison(id: 'after', winner: :compatibility, loser: :rollback, supersedes: 'before')
+      stale = rated(id: 'late', supersedes: 'before')
+      result = choose(events: [first, corrected, stale, first, rated(id: 'other', action: :compatibility)])
+      expect(result).to include(choice: 'compatibility', evidence_ids: %w[after other])
+      expect(result[:ranked].first).to include(wins: 2, losses: 0)
+    end
+
+    it 'does not let an unrelated correction rewrite another task' do
+      events = [rated(id: 'a'), rated(id: 'b')]
+      incoming = [rated(id: 'c', task: :deployment, supersedes: 'b'), rated(id: 'd', supersedes: 'missing')]
+      expect(choose(events: events + incoming)).to eq(choose(events: events))
+    end
+
+    it 'requires an exact agent and principal match if ownership is supplied' do
+      own = [rated(id: 'one', agent_id: 'agent-1', identity: 'reader-1'), rated(id: 'two', agent_id: 'agent-1', identity: 'reader-1')]
+      others = [rated(id: 'three', agent_id: 'agent-1', identity: 'reader-2'), rated(id: 'four', agent_id: 'agent-2', identity: 'reader-1'), rated(id: 'five')]
+      expect(choose(events: own + others, agent_id: 'agent-1', identity: 'reader-1')).to include(choice: 'rollback', evidence_ids: %w[one two])
+      expect(choose(events: others, agent_id: 'agent-1', identity: 'reader-1')[:choice]).to be_nil
+      expect(choose(events: own)[:reason]).to eq(:no_evidence)
+      expect(choose(events: [], identity: 'reader-1')[:reason]).to eq(:invalid_scope)
+      expect(choose(events: [], agent_id: 'agent-1', identity: '')[:reason]).to eq(:invalid_scope)
+    end
+
+    it 'requires fresh endorsement after explicit rejection and never infers an opposite from a veto' do
+      prior = Array.new(8) { |i| rated(id: i) }
+      rejected = rated(id: 'r', outcome: 'rejected')
+      expect(choose(events: prior)[:choice]).to eq('rollback')
+      expect(choose(events: prior + [rejected])[:choice]).to be_nil
+      expect(choose(events: prior + [rejected, rated(id: 'new')])[:choice]).to be_nil
+      expect(choose(events: prior + [rejected, rated(id: 'new'), rated(id: 'another')])[:choice]).to eq('rollback')
+      expect(choose(events: [rejected, rated(id: 'r2', outcome: 'rejected')])[:choice]).to be_nil
+    end
+
+    it 'abstains on balanced contradictory evidence independent of option ordering' do
+      events = 3.times.flat_map do |id|
+        [comparison(id: "a-#{id}"), comparison(id: "b-#{id}", winner: :compatibility, loser: :rollback)]
+      end
+      expect(choose(events: events)).to include(status: :abstained, choice: nil, reason: :uncertain)
+      expect(choose(events: events, options: options.reverse)).to eq(choose(events: events))
+    end
+
+    it 'reverses a long-established habit on recent independent comparisons' do
+      prior = Array.new(40) { |id| comparison(id: "old-#{id}") }
+      recent = Array.new(4) { |id| comparison(id: "new-#{id}", winner: :compatibility, loser: :rollback) }
+      expect(choose(events: prior)[:choice]).to eq('rollback')
+      result = choose(events: prior + recent + prior)
+      expect(result[:choice]).to eq('compatibility')
+      expect(result[:evidence_ids].length).to eq(32)
+      expect(result[:evidence_ids].last(4)).to eq(%w[new-0 new-1 new-2 new-3])
+    end
+
+    it 'rebuilds the same decision from persisted evidence without holding any learner state' do
+      events = [comparison(id: 'a'), rated(id: 'b')].each(&:freeze).freeze
+      first = choose(events: events)
+      restored = Legion::JSON.load(Legion::JSON.dump(events))
+      expect(choose(events: restored)).to eq(first)
+      expect(choose(events: restored.map { |event| event.transform_keys(&:to_s) })).to eq(first)
+      expect(choose(events: [])[:choice]).to be_nil
+    end
+
+    it 'learns independently for each task when the same receipt labels appear in multiple contexts' do
+      release = [rated(id: 'a'), rated(id: 'b')]
+      investigation = release.map { |event| event.merge(task: 'investigation', action: 'verification') }
+      events = release + investigation
+      expect(choose(events: events)[:choice]).to eq('rollback')
+      expect(choose(events: events, task: 'investigation')[:choice]).to eq('verification')
+      expect(choose(events: events, task: 'unknown')[:choice]).to be_nil
+    end
+
+    it 'allows a newer correction to reverse an earlier correction on fresh evidence' do
+      original = rated(id: 'event')
+      correction = rated(id: 'second', action: 'compatibility', supersedes: 'event')
+      latest = rated(id: 'third', action: 'verification', supersedes: 'second')
+      result = choose(events: [original, correction, latest, rated(id: 'fourth', action: 'verification')])
+      expect(result).to include(choice: 'verification', evidence_ids: %w[third fourth])
+      expect(result[:ranked].drop(1)).to all(include(score: 0.5, evidence_ids: []))
+    end
+  end
+end

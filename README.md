@@ -5,7 +5,7 @@ Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bu
 ## Overview
 
 **Gem**: `lex-agentic-learning`
-**Version**: 0.1.13
+**Version**: 0.1.15
 **Namespace**: `Legion::Extensions::Agentic::Learning`
 
 ## Sub-Modules
@@ -44,6 +44,104 @@ Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bu
 ```ruby
 gem 'lex-agentic-learning'
 ```
+
+## Choosing a strategy from human decisions
+
+The caller owns the evidence. Supply a chronological list of observed human
+decisions for one relationship and context. Use one immutable ID per independent
+judgment. A correction carries a new ID and identifies the earlier decision in
+`supersedes`. When passing `agent_id:` and `identity:`, include both on every row.
+Omit both fields on the call and rows only for already partitioned evidence.
+
+```ruby
+require 'legion/extensions/agentic/learning/preference_learning'
+
+choice = Legion::Extensions::Agentic::Learning::PreferenceLearning.choose_strategy(
+  task: :release_review,
+  options: %i[rollback compatibility],
+  evidence: [
+    { id: 'review-1', task: :release_review, winner: :rollback, loser: :compatibility },
+    { id: 'review-2', task: :release_review, action: :rollback, outcome: :accepted }
+  ]
+)
+choice[:choice] # => 'rollback'
+```
+
+Use `accepted` or `rejected` for feedback about one delivered action. Rejection
+requires two fresh endorsements before that choice is eligible again. Use
+`winner` and `loser` for an actual choice between two available actions. An
+optional `source` must be `human` or `explicit`. The caller verifies attribution
+and authority. Successful tasks, silence, retries and channel activity provide
+no preference evidence.
+
+Each call rebuilds the ranking from at most 32 recent valid decisions. Every
+independent decision moves earlier scores 25% toward neutral before updating its
+targets. The leading action needs at least two wins and a score at least 0.08
+above both neutral and the next action. Confidence is twice that margin, on a
+zero-to-one scale. It measures separation between alternatives. On
+abstention, `choice` is nil and `reason` explains why. Each ranked action includes
+its score, wins, losses and evidence IDs. The decision has no external effects.
+
+## Predicting a follow-up
+
+`Legion::Extensions::Agentic::Learning::Habit.forecast_follow_up` learns what a person usually asks for after a task.
+The caller supplies chronological episodes for one authenticated person, agent,
+relationship and project. Keep at most 256 entries. Each entry captures the first
+actual follow-up in an independent conversation. Supply the earlier prediction
+in `predicted`, or nil if GAIA abstained.
+
+```ruby
+require 'legion/extensions/agentic/learning/habit/forecast'
+
+episodes = [
+  { id: 'e1', task: 'release_review', conversation: 'c1', follow_up: 'sources', predicted: nil },
+  { id: 'e2', task: 'release_review', conversation: 'c2', follow_up: 'sources', predicted: nil },
+  { id: 'e3', task: 'release_review', conversation: 'c3', follow_up: 'sources', predicted: nil }
+]
+prediction = Legion::Extensions::Agentic::Learning::Habit.forecast_follow_up(
+  task: 'release_review', episodes: episodes
+)
+prediction[:focus] # => 'sources'
+```
+
+Supply only opaque event IDs, conversation digests and task and focus labels
+from the closed partner vocabulary. Only the optional `source: 'human'` field
+is accepted beyond the keys shown. The caller authenticates and scopes the
+events before projection. Replayed IDs, generated content, missing outcomes and
+unknown labels add no evidence.
+
+The forecast requires three matching observations in the last four eligible
+conversations, including both of the latest two. A change immediately pauses
+prediction. Three new consistent conversations can reverse the forecast.
+`support` counts matches to the latest label among those `opportunities`.
+`correct` and `evaluated` cover all supplied independent episodes for that task
+with a recorded forecast and an observed follow-up. Abstentions earn no credit.
+
+## Technical task evidence
+
+The outcome listener accepts `task.completed`, `task.failed` and `task.exception`
+with a runner and function. It checks the last 1,000 identified deliveries by
+agent and message ID in the current process. Separate executions can share a
+task ID. The listener reports technical execution evidence only. Eligible
+lessons use local Apollo with private access, without task bodies or process
+identity. The listener skips lesson publication for missing agents, private
+GAIA events and unreadable publication settings. The extension settings under
+`extensions.agentic.learning` default to `write_to_apollo: true` and `min_lesson_severity: 0.3`.
+A local writer and its GAIA visibility policy must both be available.
+
+## Private initiative feedback
+
+Require `legion/extensions/agentic/learning/outcome_listener/initiative_attempts`
+and call `Legion::Extensions::Agentic::Learning::OutcomeListener.initiative_attempts(scope:, history:, agent_id:, identity:, generation:)`.
+The caller authenticates the events and supplies at most 128 records in
+chronological order. The scope is the SHA-256 hex digest of the Legion JSON
+array of agent ID, pseudonymous identity digest and generation digest.
+An attempt identifies the need, domain, topic and approach. A verified check
+grades that attempt. An explicit human benefit report is eligible only after a
+passing check for the same attempt. A failed re-check removes any prior vote.
+Corrections use fresh IDs. Duplicate IDs, quoted or replayed events and unrelated scopes
+provide no credit. Replay returns only the labels, identifiers, receipt order
+and boolean grades needed by the initiative selector. No lessons are published.
 
 ## Development
 

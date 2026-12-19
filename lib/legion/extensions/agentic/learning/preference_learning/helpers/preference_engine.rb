@@ -20,7 +20,7 @@ module Legion
                 option.to_h
               end
 
-              def record_comparison(winner_id:, loser_id:)
+              def record_comparison(winner_id:, loser_id:, **)
                 winner = @options[winner_id]
                 loser  = @options[loser_id]
                 return { error: 'option not found' } unless winner && loser
@@ -36,6 +36,21 @@ module Legion
                   winner_score: winner.preference_score,
                   loser_score:  loser.preference_score
                 }
+              end
+
+              # A single delivered action can receive feedback without its
+              # alternatives having been shown or compared.
+              def record_feedback(option_id:, outcome:, **)
+                option = @options[option_id]
+                return { error: 'option not found' } unless option
+
+                case outcome
+                when :accepted then option.win!
+                when :rejected then option.lose!
+                else return { error: 'invalid feedback' }
+                end
+
+                { option_id: option_id, score: option.preference_score }
               end
 
               def predict_preference(option_a_id:, option_b_id:)
@@ -87,11 +102,15 @@ module Legion
                         .map(&:to_h)
               end
 
-              def decay_all
+              def decay_all(rate: Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Constants::DECAY_RATE, **)
+                raise ArgumentError, 'rate must be a fraction' unless (0.0..1.0).cover?(rate)
+
+                baseline = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Constants::DEFAULT_PREFERENCE
+                floor = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Constants::PREFERENCE_FLOOR
+                ceiling = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Constants::PREFERENCE_CEILING
                 @options.each_value do |option|
-                  delta = (option.preference_score - Constants::DEFAULT_PREFERENCE) * Constants::DECAY_RATE
-                  option.preference_score = (option.preference_score - delta)
-                                            .clamp(Constants::PREFERENCE_FLOOR, Constants::PREFERENCE_CEILING)
+                  delta = (option.preference_score - baseline) * rate
+                  option.preference_score = (option.preference_score - delta).clamp(floor, ceiling)
                 end
                 @options.size
               end

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'legion/logging'
 require 'legion/extensions/agentic/learning/scaffolding/helpers/constants'
 require 'legion/extensions/agentic/learning/scaffolding/helpers/scaffold'
 require 'legion/extensions/agentic/learning/scaffolding/helpers/scaffolding_engine'
@@ -11,7 +12,8 @@ module Legion
       module Learning
         module Scaffolding
           class Client
-            include Runners::CognitiveScaffolding
+            include Legion::Logging::Helper
+            include Legion::Extensions::Agentic::Learning::Scaffolding::Runners::CognitiveScaffolding
 
             attr_reader :engine
 

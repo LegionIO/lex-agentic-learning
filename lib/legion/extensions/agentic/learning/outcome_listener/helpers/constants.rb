@@ -7,10 +7,10 @@ module Legion
         module OutcomeListener
           module Helpers
             module Constants
-              DEFAULT_MIN_LESSON_SEVERITY = 0.3
               COMPLETED_STATUS = 'task.completed'
               FAILED_STATUS = 'task.failed'
               EXCEPTION_STATUS = 'task.exception'
+              TERMINAL_STATUSES = [COMPLETED_STATUS, FAILED_STATUS, EXCEPTION_STATUS].freeze
               MAX_OUTCOME_HISTORY = 1000
               DEFAULT_DIFFICULTY = 0.5
               DEFAULT_CONFIDENCE_SUCCESS = 0.7

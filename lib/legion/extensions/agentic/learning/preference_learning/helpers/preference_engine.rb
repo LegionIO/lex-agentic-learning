@@ -12,13 +12,13 @@ module Legion
             class PreferenceEngine
               # A replay uses one validated policy for its entire history.
               # Long-lived clients read current settings on each operation.
-              def initialize(policy: nil)
-                @policy = policy
+              def initialize(policy: nil, **)
+                @policy = Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.snapshot(policy: policy) unless policy.nil?
                 @options      = {} # id => Option
                 @comparisons  = 0
               end
 
-              def register_option(label:, domain: :general)
+              def register_option(label:, domain: :general, **)
                 if @options.size >= Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Constants::MAX_OPTIONS
                   return { error: 'max options reached' }
                 end
@@ -35,9 +35,9 @@ module Legion
                 return { error: 'option not found' } unless winner && loser
 
                 policy = scoring_policy
-                @comparisons += 1
                 winner.win!(policy: policy)
                 loser.lose!(policy: policy)
+                @comparisons += 1
 
                 {
                   winner_id:    winner_id,

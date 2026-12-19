@@ -169,4 +169,24 @@ RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning::Helper
       expect(h[:options]).to be_an(Array)
     end
   end
+
+  describe 'an explicit scoring policy' do
+    let(:policy) { Legion::Extensions::Agentic::Learning.default_settings[:preference_learning] }
+
+    it 'preserves its own validated copy without freezing the caller' do
+      policy[:win_boost] = 0.2
+      replay = described_class.new(policy: policy, request_id: 'extra')
+      id = replay.register_option(label: 'first')[:id]
+      policy[:win_boost] = nil
+      expect(replay.record_feedback(option_id: id, outcome: :accepted)[:score]).to be_within(0.00001).of(0.7)
+      expect(replay.to_h[:options].first).to include(wins: 1, losses: 0, times_seen: 1)
+      expect(policy).not_to be_frozen
+    end
+
+    it 'rejects malformed explicit policy before an option can be registered' do
+      [false, {}, policy.merge(win_boost: nil), policy.merge(min_wins: 1), policy.merge(loss_penalty: Float::NAN)].each do |value|
+        expect { described_class.new(policy: value) }.to raise_error(ArgumentError, /preference_learning/)
+      end
+    end
+  end
 end

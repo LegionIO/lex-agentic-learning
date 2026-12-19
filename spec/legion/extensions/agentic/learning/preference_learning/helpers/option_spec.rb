@@ -101,4 +101,17 @@ RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning::Helper
                                 :times_seen, :win_rate, :preference_label, :created_at)
     end
   end
+
+  it 'validates explicit updates before mutating any count or score' do
+    policy = Legion::Extensions::Agentic::Learning.default_settings[:preference_learning]
+    before = option.to_h
+    expect { option.win!(policy: policy.merge(win_boost: nil), request_id: 1) }.to raise_error(ArgumentError, /win_boost/)
+    expect { option.lose!(policy: policy.merge(loss_penalty: Float::NAN)) }.to raise_error(ArgumentError, /loss_penalty/)
+    expect { option.win!(policy: {}) }.to raise_error(ArgumentError, /preference_learning/)
+    expect { option.lose!(policy: nil) }.to raise_error(ArgumentError, /preference_learning/)
+    expect(option.to_h).to eq(before)
+    option.win!(policy: policy, request_id: 2)
+    expect(option.to_h).to include(wins: 1, times_seen: 1)
+    expect(policy).not_to be_frozen
+  end
 end

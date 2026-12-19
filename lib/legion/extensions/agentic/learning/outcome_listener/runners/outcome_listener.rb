@@ -5,8 +5,7 @@ require 'legion/json/helper'
 require 'legion/logging'
 require 'legion/settings'
 require 'legion/settings/helper'
-require 'legion/settings/deep_merge'
-require 'legion/extensions/agentic/learning/settings'
+require 'legion/extensions/agentic/learning/helpers/evidence_settings'
 require 'legion/extensions/agentic/learning/outcome_listener/helpers/constants'
 require 'legion/extensions/agentic/learning/outcome_listener/helpers/domain_extractor'
 require 'legion/extensions/agentic/learning/outcome_listener/helpers/lesson_builder'
@@ -36,11 +35,12 @@ module Legion
                 return skip_outcome(:unrecognized_status) unless statuses.include?(payload[:status].to_s)
                 return skip_outcome(:missing_task_context) unless valid_task_context?(payload)
 
+                policy = outcome_policy
                 result = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.outcome_mutex.synchronize do
-                  process_unique_outcome(payload)
+                  process_unique_outcome(payload, policy: policy[:outcome_listener])
                 end
                 # Never hold the shared model lock across an Apollo call.
-                add_lesson(result, payload) if result[:success] && !result[:skipped]
+                add_lesson(result, payload, policy: policy) if result[:success] && !result[:skipped]
                 result
               end
 
@@ -57,22 +57,31 @@ module Legion
                   function.ascii_only? && function.match?(/\A[A-Za-z_]\w{0,127}[?!]?\z/)
               end
 
-              def process_unique_outcome(payload)
+              def outcome_policy
+                Legion::Extensions::Agentic::Learning::Helpers::EvidenceSettings.outcome_listener(configured: settings)
+              rescue IOError, SystemCallError => e
+                handle_exception(e, level: :warn, operation: :outcome_lesson_policy)
+                # Technical execution remains observable when publication policy is unavailable.
+                Legion::Extensions::Agentic::Learning.default_settings.merge(write_to_apollo: false)
+              end
+
+              def process_unique_outcome(payload, policy:)
+                history = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.processed_outcomes
+                history.shift while history.size > policy[:history_limit]
                 message_id = payload[:message_id].to_s
-                return update_models(payload) if message_id.strip.empty?
+                return update_models(payload, policy: policy) if message_id.strip.empty?
 
                 source = payload[:source_agent] || payload[:agent_id]
                 key = [source.to_s.dup.freeze, message_id.dup.freeze]
-                history = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.processed_outcomes
                 return history[key].merge(skipped: true, reason: :duplicate_outcome) if history.key?(key)
 
-                result = update_models(payload)
+                result = update_models(payload, policy: policy)
                 history[key] = result.slice(:success, :domain, :outcome, :evidence)
-                history.shift if history.size > Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::MAX_OUTCOME_HISTORY
+                history.shift if history.size > policy[:history_limit]
                 result
               end
 
-              def update_models(payload)
+              def update_models(payload, policy:)
                 runner_class_name = payload[:runner_class].to_s
                 status = payload[:status].to_s
                 domain = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::DomainExtractor.extract(runner_class_name: runner_class_name)
@@ -80,18 +89,14 @@ module Legion
                 updates = {}
                 updates[:meta_learning] = update_meta_learning_model(domain, success)
                 updates[:learning_rate] = update_learning_rate_model(domain, success)
-                updates[:scaffolding] = update_scaffolding_model(domain, success, payload)
+                updates[:scaffolding] = update_scaffolding_model(domain, success, payload, default_difficulty: policy[:default_difficulty])
 
                 log.debug "[outcome_listener] domain=#{domain} success=#{success} updates=#{updates.keys}"
                 { success: updates.values.all? { |update| update.is_a?(Hash) && !update.key?(:error) },
                   domain: domain, outcome: success, evidence: :technical_execution, updates: updates }
               end
 
-              def add_lesson(result, payload)
-                # Standalone clients can run before the host has merged extension defaults.
-                policy = Legion::Settings::DeepMerge.merge_defaults(
-                  defaults: Legion::Extensions::Agentic::Learning.default_settings, settings: settings
-                )
+              def add_lesson(result, payload, policy:)
                 return unless policy[:write_to_apollo] == true
 
                 threshold = policy[:min_lesson_severity]
@@ -103,7 +108,7 @@ module Legion
 
                 lesson = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::LessonBuilder.build(
                   runner_class: payload[:runner_class].to_s, function: payload[:function].to_s, domain: result[:domain],
-                  success: result[:outcome], source_agent: source
+                  success: result[:outcome], source_agent: source, policy: policy[:outcome_listener]
                 )
                 return if lesson[:confidence] < threshold
 
@@ -152,13 +157,13 @@ module Legion
                 { error: :learning_rate_failed }
               end
 
-              def update_scaffolding_model(domain, success, payload)
+              def update_scaffolding_model(domain, success, payload, default_difficulty:)
                 sc = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.scaffolding_client
                 scaffolds = sc.engine.by_domain(domain: domain)
                 return { skipped: true, reason: :no_scaffold } if scaffolds.empty?
 
                 scaffold = scaffolds.first
-                difficulty = payload[:complexity]&.to_f || Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::DEFAULT_DIFFICULTY
+                difficulty = payload[:complexity].nil? ? default_difficulty : payload[:complexity].to_f
                 sc.attempt_scaffolded_task(scaffold_id: scaffold.id, difficulty: difficulty, success: success)
               rescue IOError, SystemCallError => e
                 handle_exception(e, level: :warn, operation: :outcome_scaffolding)

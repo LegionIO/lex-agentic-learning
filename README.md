@@ -113,7 +113,9 @@ through that window size. Only wins after the latest direct rejection count.
 `min_margin` must be a positive finite number no greater than 1. The remaining
 settings accept finite fractions from zero to one, with the floor strictly below
 the default and the ceiling strictly above it. Invalid settings raise
-`ArgumentError` before a score changes.
+`ArgumentError` before a score changes. An engine created with an explicit `policy:` validates and
+copies that complete policy. Later changes to the caller's hash have no effect.
+Without an explicit policy, each operation uses the current extension settings.
 
 ## Predicting a follow-up
 
@@ -121,7 +123,7 @@ LegionIO registers `Legion::Extensions::Agentic::Learning::Runners::Forecast`
 with one local operation, `forecast_follow_up`. The standalone Habit client
 includes the same runner. No extra subscription, HTTP route or MCP tool is needed.
 The caller supplies chronological episodes for one authenticated person, agent,
-relationship and project. Keep at most 256 entries. Each entry captures the first
+relationship and project. The default input budget is 256 entries. Each entry captures the first
 actual follow-up in an independent conversation. Supply the earlier prediction
 in `predicted`, or nil if GAIA abstained.
 
@@ -147,17 +149,27 @@ unknown labels add no evidence.
 
 Successful evaluation returns `success: true` for both predictions and
 abstentions. Invalid tasks or malformed histories return `success: false`.
-The forecast requires three matching observations in the last four eligible
+By default the forecast requires three matching observations in the last four eligible
 conversations, including both of the latest two. A change immediately pauses
 prediction. Three new consistent conversations can reverse the forecast.
 `support` counts matches to the latest label among those `opportunities`.
-`correct` and `evaluated` cover all supplied independent episodes for that task
+`correct` and `evaluated` count the retained independent episodes for that task
 with a recorded forecast and an observed follow-up. Abstentions earn no credit.
+
+Set `extensions.agentic.learning.forecast.max_episodes` to choose how many
+independent episodes per task to keep. The default is 256. A setting of 300
+accepts up to 300 raw rows and rejects 301 before scanning them. A setting of
+3 still accepts up to 256 raw rows. Learning filters unrelated rows, repeated
+event IDs and repeated conversations before taking the latest three.
+`forecast.min_support` defaults to 3 and must be an integer from 2 through
+`max_episodes`. The decision considers up to one more observation than that
+threshold. The two latest conversations must agree. A forecast cites at most the
+four most recent supporting IDs, even when the support count is higher.
 
 ## Technical task evidence
 
 The outcome listener accepts `task.completed`, `task.failed` and `task.exception`
-with a runner and function. It checks the last 1,000 identified deliveries by
+with a runner and function. By default it checks the last 1,000 identified deliveries by
 agent and message ID in the current process. Separate executions can share a
 task ID. The listener reports technical execution evidence only. Eligible
 lessons use local Apollo with private access, without task bodies or process
@@ -165,6 +177,20 @@ identity. The listener skips lesson publication for missing agents, private
 GAIA events and unreadable publication settings. The extension settings under
 `extensions.agentic.learning` default to `write_to_apollo: true` and `min_lesson_severity: 0.3`.
 A local writer and its GAIA visibility policy must both be available.
+
+Set these fields under `extensions.agentic.learning.outcome_listener`. Each delivery
+uses one validated snapshot. Invalid values raise `ArgumentError` before the
+listener changes model scores or delivery history.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `history_limit` | 1000 | Retain 1 to 1,000 recent agent and message ID pairs. A lower limit takes effect on the next delivery. |
+| `default_difficulty` | 0.5 | Scaffold difficulty for tasks missing `complexity`. An explicit zero takes precedence. |
+| `success_confidence` | 0.7 | Lesson confidence for completed tasks. |
+| `failure_confidence` | 0.5 | Lesson confidence for failed tasks and task exceptions. |
+
+Difficulty and confidence must be finite fractions from zero to one. The top-level
+`min_lesson_severity` threshold still applies to both lesson types.
 
 The listener passes the original I/O exception to `handle_exception` at
 `:warn` with the operation name. It adds no task payload to the exception
@@ -176,8 +202,8 @@ preserves the technical outcome. Programming errors propagate.
 
 Require `legion/extensions/agentic/learning/outcome_listener/helpers/initiative_attempts`
 and call `Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::InitiativeAttempts.replay(scope:, history:, agent_id:, identity:, generation:)`.
-The caller authenticates the events and supplies at most 128 records in
-chronological order. The scope is the SHA-256 hex digest of the Legion JSON
+The caller authenticates the events and supplies records in chronological
+order. The default input budget is 128. The scope is the SHA-256 hex digest of the Legion JSON
 array of agent ID, pseudonymous identity digest and generation digest.
 An attempt identifies the need, domain, topic and approach. A verified check
 grades that attempt. An explicit human benefit report is eligible only after a
@@ -185,6 +211,21 @@ passing check for the same attempt. A failed re-check removes any prior vote.
 Corrections use fresh IDs. Duplicate IDs, quoted or replayed events and unrelated scopes
 provide no credit. Replay returns only the labels, identifiers, receipt order
 and boolean grades needed by the initiative selector. No lessons are published.
+
+`extensions.agentic.learning.initiative_attempts.report_limit` sets how many
+human reports to retain per domain, topic and approach. Set a positive integer.
+The default is 128. Raising it to 300 admits up to 300 raw events. Lowering it
+preserves room for 128 raw events. The selector still sees earlier attempts and
+verified checks. A newer report on a different topic cannot erase a direct
+rejection. When an earlier attempt gets a late correction, the newest attempt’s
+answer also remains visible so it cannot be mistaken for a pending question.
+Changing this setting does not invalidate older receipt IDs.
+
+Callers can inspect either budget using
+`Legion::Extensions::Agentic::Learning::Helpers::EvidenceSettings.forecast[:input_limit]`
+or `Legion::Extensions::Agentic::Learning::Helpers::EvidenceSettings.initiative_attempts[:input_limit]`.
+Each read returns the larger of the declared default and the active window.
+The derived limit applies to the entire batch before filtering.
 
 ## Development
 

@@ -12,6 +12,8 @@
 - `Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::PreferenceEngine#record_feedback` scores a single accepted or rejected action.
 
 ### Changed
+- Configure independent forecast history, minimum support and initiative report retention under `extensions.agentic.learning`. Larger windows admit larger batches. Smaller windows preserve the default input budgets so duplicate filtering and receipt matching happen before selection. A forecast still cites at most four IDs.
+- Configure the delivery history, scaffold difficulty and lesson confidence under `outcome_listener`. Each delivery validates its settings before updating models.
 - Configure strategy replay with `strategy_window`, `min_wins` and `min_margin` under `extensions.agentic.learning.preference_learning`. The stateless helper defaults to 32 decisions, two wins and a 0.08 margin.
 - Read decay rates, neutral score, score bounds and feedback weights from `extensions.agentic.learning.preference_learning`. Existing defaults and explicit per-call decay rates are preserved.
 - Share the outcome lock, models and deduplication history through `OutcomeListener::Helpers::ListenerState` across runner and client calls.
@@ -20,6 +22,7 @@
 - Discover Apollo's local writer independently of the full client. A reference-only installation keeps the technical result without publishing a lesson.
 
 ### Fixed
+- Validate and copy explicit preference policies. A caller changing its hash cannot change an existing replay, and invalid updates leave scores and counters untouched.
 - Pass original model, publication policy and Apollo I/O exceptions to `handle_exception` so warnings retain their real class and backtrace. Keep task payloads out of added metadata and results.
 - Retain the 0.1.13 terminal task checks, shared listener state and bounded delivery deduplication when running from a local checkout. Mark lessons as technical evidence. Send eligible lessons only to private local Apollo storage and skip publication when the policy cannot be read.
 

@@ -291,11 +291,64 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
     end
 
     it 'bounds the replay index and keeps no lesson or task payload in it' do
-      stub_const('Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::MAX_OUTCOME_HISTORY', 2)
+      allow(client).to receive(:settings).and_return({ outcome_listener: { history_limit: 2 } })
       3.times { |id| client.process_outcome(**completed_payload, message_id: id, raw: 'sensitive') }
       expect(Legion::Extensions::Agentic::Learning::OutcomeListener::Client.processed_outcomes.size).to eq(2)
       expect(Legion::Extensions::Agentic::Learning::OutcomeListener::Client.processed_outcomes.values.flat_map(&:keys)).not_to include(:updates)
       expect(client.process_outcome(**completed_payload, message_id: 0)[:skipped]).to be_nil
+    end
+  end
+
+  describe 'listener settings' do
+    let(:policy) { {} }
+    let(:owner) { Legion::Extensions::Agentic::Learning::OutcomeListener::Client }
+
+    before do
+      allow(Legion::Settings).to receive(:[]).and_call_original
+      allow(Legion::Settings).to receive(:[]).with(:extensions).and_return({ agentic: { learning: { outcome_listener: policy } } })
+    end
+
+    it 'shrinks the shared history immediately and still identifies recent duplicates' do
+      4.times { |id| client.process_outcome(**completed_payload, message_id: id) }
+      policy[:history_limit] = 2
+      expect(described_class.process_outcome(**completed_payload, message_id: 3)).to include(skipped: true, reason: :duplicate_outcome)
+      expect(owner.processed_outcomes.keys.map(&:last)).to eq(%w[2 3])
+      expect(client.process_outcome(**completed_payload, message_id: 1)[:skipped]).to be_nil
+      expect(owner.processed_outcomes.keys.map(&:last)).to eq(%w[3 1])
+      expect(policy).to eq(history_limit: 2)
+    end
+
+    it 'reads current defaults per delivery and gives an explicit zero difficulty precedence' do
+      scaffold = owner.scaffolding_client
+      scaffold.create_scaffold(skill_name: 'http_requests', domain: 'http')
+      allow(scaffold).to receive(:attempt_scaffolded_task).and_call_original
+      policy[:default_difficulty] = 0.75
+      client.process_outcome(**completed_payload)
+      policy[:default_difficulty] = 0.25
+      described_class.process_outcome(**completed_payload)
+      client.process_outcome(**completed_payload, complexity: 0)
+      [0.75, 0.25, 0.0].each do |expected|
+        expect(scaffold).to have_received(:attempt_scaffolded_task).once.with(hash_including(difficulty: expected))
+      end
+    end
+
+    it 'rejects an invalid model policy before mutating a model or the shared delivery index' do
+      [{ history_limit: 0 }, { history_limit: 1001 }, { history_limit: '2' }, { default_difficulty: -0.1 },
+       { success_confidence: nil }, { failure_confidence: Float::INFINITY }, { default_difficulty: Float::NAN }].each do |invalid|
+        policy.replace(invalid)
+        expect { client.process_outcome(**completed_payload, message_id: 'same') }.to raise_error(ArgumentError, /outcome_listener\./)
+      end
+      expect(owner.processed_outcomes).to be_empty
+      expect(owner.meta_client.meta_learning_stats[:episode_count]).to eq(0)
+    end
+
+    it 'applies the current confidence settings before the lesson publication threshold' do
+      hide_const('Legion::Apollo')
+      policy.merge!(success_confidence: 0.9, failure_confidence: 0.2)
+      expect(client.process_outcome(**completed_payload).dig(:updates, :lesson, :confidence)).to eq(0.9)
+      expect(client.process_outcome(**failed_payload)[:updates]).not_to have_key(:lesson)
+      policy[:failure_confidence] = 0.4
+      expect(described_class.process_outcome(**failed_payload).dig(:updates, :lesson, :confidence)).to eq(0.4)
     end
   end
 

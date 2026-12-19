@@ -17,9 +17,16 @@ module Legion
             def self.current(**)
               defaults = Legion::Extensions::Agentic::Learning.default_settings
               policy = Legion::Settings::DeepMerge.merge_defaults(defaults: defaults, settings: settings)[:preference_learning]
+              snapshot(policy: policy)
+            end
+
+            def self.snapshot(policy:, **)
+              defaults = Legion::Extensions::Agentic::Learning.default_settings[:preference_learning]
               raise ArgumentError, 'preference_learning must be a hash' unless policy.is_a?(Hash)
 
-              defaults[:preference_learning].except(:strategy_window, :min_wins, :min_margin).each_key do |key|
+              # Keep an independent snapshot containing only the scalar fields we use.
+              policy = policy.slice(*defaults.keys)
+              defaults.except(:strategy_window, :min_wins, :min_margin).each_key do |key|
                 value = policy[key]
                 raise ArgumentError, "preference_learning.#{key} must be a fraction" unless fraction?(value: value)
               end

@@ -14,7 +14,8 @@ module Legion
               attr_reader :id, :label, :domain, :created_at
               attr_accessor :preference_score, :wins, :losses, :times_seen
 
-              def initialize(label:, domain: :general, policy: Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.current)
+              def initialize(label:, domain: :general, policy: Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.current, **)
+                policy = Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.snapshot(policy: policy)
                 @id               = SecureRandom.uuid
                 @label            = label
                 @domain           = domain
@@ -25,16 +26,20 @@ module Legion
                 @created_at       = Time.now.utc
               end
 
-              def win!(policy: Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.current)
-                @wins         += 1
-                @times_seen   += 1
-                @preference_score = (@preference_score + policy[:win_boost]).clamp(policy[:preference_floor], policy[:preference_ceiling])
+              def win!(policy: Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.current, **)
+                policy = Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.snapshot(policy: policy)
+                score = (@preference_score + policy[:win_boost]).clamp(policy[:preference_floor], policy[:preference_ceiling])
+                @wins += 1
+                @times_seen += 1
+                @preference_score = score
               end
 
-              def lose!(policy: Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.current)
-                @losses       += 1
-                @times_seen   += 1
-                @preference_score = (@preference_score - policy[:loss_penalty]).clamp(policy[:preference_floor], policy[:preference_ceiling])
+              def lose!(policy: Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.current, **)
+                policy = Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.snapshot(policy: policy)
+                score = (@preference_score - policy[:loss_penalty]).clamp(policy[:preference_floor], policy[:preference_ceiling])
+                @losses += 1
+                @times_seen += 1
+                @preference_score = score
               end
 
               def win_rate
@@ -44,7 +49,8 @@ module Legion
                 @wins.to_f / (total + 1)
               end
 
-              def preference_label(policy: Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.current)
+              def preference_label(policy: Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.current, **)
+                policy = Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.snapshot(policy: policy)
                 # Labels use a normalized midpoint even with an asymmetric scale.
                 neutral = policy[:default_preference]
                 span = @preference_score < neutral ? neutral - policy[:preference_floor] : policy[:preference_ceiling] - neutral
@@ -55,7 +61,7 @@ module Legion
                 :neutral
               end
 
-              def to_h(policy: Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.current)
+              def to_h(policy: Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.current, **)
                 {
                   id:               @id,
                   label:            @label,

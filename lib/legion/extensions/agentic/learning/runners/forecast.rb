@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require 'legion/extensions/agentic/learning/habit/helpers/constants'
+require 'legion/extensions/agentic/learning/helpers/evidence_settings'
 require 'legion/extensions/agentic/learning/habit/helpers/forecast_history'
 require 'legion/extensions/agentic/learning/helpers/forecast_routes'
 require 'legion/extensions/definitions' if Gem.loaded_specs.key?('legionio')
@@ -14,7 +14,8 @@ module Legion
             include Legion::Extensions::Helpers::Lex if defined?(Legion::Extensions::Helpers::Lex)
             extend Legion::Extensions::Agentic::Learning::Helpers::ForecastRoutes
 
-            MAX_EPISODES = 256
+            # GAIA stores up to four evidence IDs in each forecast receipt.
+            RECEIPT_LIMIT = 4
 
             # Standalone callers can use the runner before the host boots.
             if Legion::Extensions.const_defined?(:Definitions, false)
@@ -39,13 +40,16 @@ module Legion
               history = Legion::Extensions::Agentic::Learning::Habit::Helpers::ForecastHistory
               task = history.task_label(value: task)
               return history.abstain(reason: :invalid_task, success: false) unless task
-              return history.abstain(reason: :invalid_history, success: false) unless episodes.is_a?(Array) && episodes.size <= MAX_EPISODES
+
+              policy = Legion::Extensions::Agentic::Learning::Helpers::EvidenceSettings.forecast
+              return history.abstain(reason: :invalid_history, success: false) unless episodes.is_a?(Array) && episodes.size <= policy[:input_limit]
 
               # Allow one exception in the recent window. Both latest
               # independent conversations must support the same focus.
-              required = Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants::MATURITY_THRESHOLDS[:learning]
+              required = policy[:min_support]
               rows = history.independent_episodes(task: task, episodes: episodes)
-              recent = rows.last(required + 1)
+              rows = rows.last(policy[:max_episodes]) if rows.size > policy[:max_episodes]
+              recent = rows.last([rows.size, required + 1].min)
               focus = recent.last&.fetch(:follow_up)
               supporting = recent.select { |row| row[:follow_up] == focus }
               counts = { support: supporting.size, opportunities: recent.size, **history.accuracy(rows: rows) }
@@ -53,7 +57,7 @@ module Legion
               return history.abstain(reason: :uncertain, **counts) unless supporting.size >= required && recent[-2][:follow_up] == focus
 
               { success: true, status: :predicted, reason: :repeated_sequence, focus: focus,
-                evidence_ids: supporting.map { |row| row[:id] }, **counts }
+                evidence_ids: supporting.last(RECEIPT_LIMIT).map { |row| row[:id] }, **counts }
             end
           end
         end

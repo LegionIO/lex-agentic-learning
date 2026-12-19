@@ -3,6 +3,7 @@
 require 'digest/sha2'
 require 'legion/json'
 require 'legion/json/helper'
+require 'legion/extensions/agentic/learning/helpers/evidence_settings'
 
 module Legion
   module Extensions
@@ -13,7 +14,6 @@ module Legion
             module InitiativeAttempts
               extend Legion::JSON::Helper
 
-              LIMIT = 128
               DIGEST = /\A[0-9a-f]{64}\z/
               LABEL = /\A[a-z][a-z0-9_.-]{0,63}\z/
               FIELDS = %i[need_id domain focus approach].freeze
@@ -23,7 +23,8 @@ module Legion
               # Project authenticated, ordered receipts without retaining an owner or
               # publishing a lesson. Each replay has its own scope and delivery history.
               def self.replay(scope:, history:, agent_id:, identity:, generation:, **)
-                return [] unless history.is_a?(Array) && history.size <= LIMIT
+                policy = Legion::Extensions::Agentic::Learning::Helpers::EvidenceSettings.initiative_attempts
+                return [] unless history.is_a?(Array) && history.size <= policy[:input_limit]
 
                 owner = { agent_id: agent_id, identity: identity, generation: generation }
                 return [] unless valid_scope?(scope: scope, owner: owner)
@@ -50,7 +51,25 @@ module Legion
                     attempt[kind] = event.slice(:id, :success).merge(order: index)
                   end
                 end
-                attempts.values
+                limit_reports(attempts: attempts.values, limit: policy[:report_limit])
+              end
+
+              # Never trim raw receipts. Self needs prior attempts to prevent duplicate
+              # work and a report can arrive long after its verified check. Keep the
+              # latest direct judgment even when another topic has many newer reports.
+              def self.limit_reports(attempts:, limit:, **)
+                return attempts if attempts.size <= limit
+
+                attempts.group_by { |row| row.values_at(:domain, :focus, :approach) }.each_value do |group|
+                  reports = group.select { |row| row[:benefit] }
+                  next if reports.size <= limit
+
+                  recent = reports.sort_by { |row| row[:benefit][:order] }.last(limit)
+                  # A late correction on an earlier attempt cannot make an answered
+                  # clarification look pending. Preserve both facts when they differ.
+                  (reports - recent).each { |row| row.delete(:benefit) unless row.equal?(group.last) }
+                end
+                attempts
               end
 
               def self.valid_scope?(scope:, owner:, **)

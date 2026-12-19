@@ -99,4 +99,67 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::
     expect(replay(rows: [nil, {}, attempt.merge(need_id: nil)])).to be_empty
     expect(replay(rows: [attempt] * 129)).to be_empty
   end
+
+  it 'admits a larger configured history without counting duplicate receipts or discarding the original check' do
+    rows = ([attempt, check] + Array.new(297, attempt) + [benefit]).each(&:freeze).freeze
+    expect(replay(rows: rows)).to be_empty
+    Legion::Settings.with_overlay(extensions: { agentic: { learning: { initiative_attempts: { report_limit: 300 } } } }) do
+      report = replay(rows: rows)
+      expect(report).to contain_exactly(include(check: include(id: check[:id], order: 1), benefit: include(id: benefit[:id], order: 299)))
+      expect(replay(rows: rows)).to eq(report)
+    end
+    expect(replay(rows: rows)).to be_empty
+  end
+
+  it 'rejects a batch beyond the configured budget before testing its receipts' do
+    expect(described_class).not_to receive(:scoped?)
+    Legion::Settings.with_overlay(extensions: { agentic: { learning: { initiative_attempts: { report_limit: 300 } } } }) do
+      expect(replay(rows: Array.new(301, attempt))).to be_empty
+    end
+  end
+
+  describe 'report retention' do
+    let(:policy) { { report_limit: 1 } }
+
+    before do
+      allow(Legion::Settings).to receive(:[]).and_call_original
+      allow(Legion::Settings).to receive(:[]).with(:extensions).and_return({ agentic: { learning: { initiative_attempts: policy } } })
+    end
+
+    it 'keeps attempt IDs, checks and the latest judgment per topic and approach' do
+      rows = [attempt, check, benefit]
+      [%w[sources comparison], %w[notes comparison], %w[sources question]].each_with_index do |(focus, approach), index|
+        key = digest(value: "attempt-#{index}")
+        rows << attempt.merge(id: key, need_id: digest(value: "need-#{index}"), focus: focus, approach: approach)
+        rows << check.merge(id: digest(value: "check-#{index}"), attempt_id: key)
+        rows << benefit.merge(id: digest(value: "report-#{index}"), attempt_id: key, success: index.positive?)
+      end
+      result = replay(rows: rows.freeze)
+      expect(result.size).to eq(4)
+      expect(result.first).to include(need_id: attempt[:need_id], check: include(success: true))
+      expect(result.first).not_to have_key(:benefit)
+      expect(result.drop(1).map { |entry| entry[:benefit][:success] }).to eq([false, true, true])
+      policy[:report_limit] = 2
+      expect(replay(rows: rows).first[:benefit]).to include(id: benefit[:id], success: true)
+      expect(replay(rows: rows + [benefit]).first[:benefit][:order]).to eq(2)
+    end
+
+    it 'retains the newest attempt answer independently of a late correction and never replays the original' do
+      second = attempt.merge(id: digest(value: 'second'), need_id: digest(value: 'other need'))
+      verified = check.merge(id: digest(value: 'verified'), attempt_id: second[:id])
+      answered = benefit.merge(id: digest(value: 'answered'), attempt_id: second[:id])
+      correction = benefit.merge(id: digest(value: 'correction'), success: false)
+      rows = [attempt, check, benefit, second, verified, answered, correction, benefit]
+      result = replay(rows: rows)
+      expect(result.first[:benefit]).to include(id: correction[:id], success: false, order: 6)
+      expect(result.last[:benefit]).to include(id: answered[:id], success: true, order: 5)
+    end
+
+    it 'rejects invalid report limits' do
+      [0, -1, '129', 2.5, false, nil].each do |value|
+        policy[:report_limit] = value
+        expect { replay(rows: []) }.to raise_error(ArgumentError, /initiative_attempts\.report_limit/)
+      end
+    end
+  end
 end

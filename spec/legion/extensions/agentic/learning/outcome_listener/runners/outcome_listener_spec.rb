@@ -240,17 +240,44 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
       expect(client.process_outcome(**completed_payload)).to include(success: false, outcome: true, evidence: :technical_execution)
     end
 
-    it 'logs a sanitized model failure and lets programming errors propagate' do
+    it 'reports the original learning-rate failure without adding the task payload to diagnostics or results' do
       rate = Legion::Extensions::Agentic::Learning::OutcomeListener::Client.learning_rate_client
-      allow(rate).to receive(:record_prediction).and_raise(IOError, 'private task details')
-      expect(client).to receive(:handle_exception).with(
-        an_instance_of(IOError), level: :warn, operation: :outcome_learning_rate, source_class: 'IOError'
-      ) { |error| expect(error.message).not_to include('private task details') }
-      result = client.process_outcome(**completed_payload)
+      failure = IOError.new('prediction unavailable')
+      allow(rate).to receive(:record_prediction).and_raise(failure)
+      expect(client).to receive(:handle_exception).with(equal(failure), level: :warn, operation: :outcome_learning_rate)
+
+      result = client.process_outcome(**completed_payload, result: { body: 'private task details' })
       expect(result[:success]).to be(false)
       expect(result[:updates][:learning_rate]).to eq(error: :learning_rate_failed)
-      allow(rate).to receive(:record_prediction).and_raise(NoMethodError, 'missing method')
-      expect { client.process_outcome(**completed_payload) }.to raise_error(NoMethodError, 'missing method')
+      expect(result[:updates][:meta_learning]).to include(success: true)
+      expect(Legion::JSON.dump(result)).not_to match(/private task details|prediction unavailable/)
+    end
+
+    it 'keeps separate model exceptions and their operations when multiple updates fail' do
+      meta = Legion::Extensions::Agentic::Learning::OutcomeListener::Client.meta_client
+      scaffolding = Legion::Extensions::Agentic::Learning::OutcomeListener::Client.scaffolding_client
+      scaffolding.create_scaffold(skill_name: 'http_requests', domain: 'http')
+      episode_failure = Errno::EIO.new('episode unavailable')
+      scaffold_failure = IOError.new('scaffold unavailable')
+      allow(meta).to receive(:record_learning_episode).and_raise(episode_failure)
+      allow(scaffolding).to receive(:attempt_scaffolded_task).and_raise(scaffold_failure)
+      expect(described_class).to receive(:handle_exception).with(equal(episode_failure), level: :warn, operation: :outcome_meta_learning)
+      expect(described_class).to receive(:handle_exception).with(equal(scaffold_failure), level: :warn, operation: :outcome_scaffolding)
+
+      result = described_class.process_outcome(**completed_payload)
+      expect(result).to include(success: false, outcome: true)
+      expect(result[:updates][:meta_learning]).to eq(error: :meta_learning_failed)
+      expect(result[:updates][:scaffolding]).to eq(error: :scaffolding_failed)
+      expect(result[:updates][:learning_rate]).to include(success: true)
+    end
+
+    it 'propagates programming errors from model updates' do
+      rate = Legion::Extensions::Agentic::Learning::OutcomeListener::Client.learning_rate_client
+      expect(client).not_to receive(:handle_exception)
+      [NoMethodError, ArgumentError, FrozenError].each do |error_class|
+        allow(rate).to receive(:record_prediction).and_raise(error_class, 'invalid model call')
+        expect { client.process_outcome(**completed_payload) }.to raise_error(error_class, 'invalid model call')
+      end
     end
 
     it 'deduplicates by message and agent while allowing independent executions of one task' do
@@ -329,23 +356,25 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
       expect(described_class.process_outcome(**completed_payload)[:updates]).not_to have_key(:lesson)
     end
 
-    it 'fails closed if lesson settings cannot be read' do
-      allow(client).to receive(:settings).and_raise(IOError, 'private policy details')
-      expect(client).to receive(:handle_exception).with(
-        an_instance_of(IOError), level: :warn, operation: :outcome_lesson_policy, source_class: 'IOError'
-      ) { |error| expect(error.message).not_to include('private policy details') }
+    it 'reports the original policy failure and skips publication when settings cannot be read' do
+      failure = IOError.new('policy unavailable')
+      allow(client).to receive(:settings).and_raise(failure)
+      expect(client).to receive(:handle_exception).with(equal(failure), level: :warn, operation: :outcome_lesson_policy)
       expect(local_store).not_to receive(:ingest)
-      expect(client.process_outcome(**completed_payload)).to include(success: true, outcome: true)
+
+      result = client.process_outcome(**completed_payload, result: { body: 'private task details' })
+      expect(result).to include(success: true, outcome: true)
+      expect(result[:updates]).not_to have_key(:lesson)
+      expect(Legion::JSON.dump(result)).not_to match(/private task details|policy unavailable/)
     end
 
     it 'fails closed when the minimum publication threshold cannot be read' do
+      failure = Errno::EACCES.new('threshold unavailable')
       allow(Legion::Settings::DeepMerge).to receive(:merge_defaults).and_return(policy)
       allow(policy).to receive(:[]).and_call_original
-      allow(policy).to receive(:[]).with(:min_lesson_severity).and_raise(IOError, 'unavailable')
+      allow(policy).to receive(:[]).with(:min_lesson_severity).and_raise(failure)
       expect(local_store).not_to receive(:ingest)
-      expect(client).to receive(:handle_exception).with(
-        an_instance_of(IOError), level: :warn, operation: :outcome_lesson_policy, source_class: 'IOError'
-      )
+      expect(client).to receive(:handle_exception).with(equal(failure), level: :warn, operation: :outcome_lesson_policy)
       expect(client.process_outcome(**completed_payload)).to include(success: true, outcome: true)
     end
 
@@ -366,21 +395,23 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
       expect { client.process_outcome(**completed_payload) }.to raise_error(ArgumentError, 'bad keyword')
     end
 
-    it 'reports local writer failures without exposing the message' do
-      failure = IOError.new('private task details')
-      failure.instance_variable_set(:@data, 'private task details')
-      failure.set_backtrace(['/private/secret.rb:7'])
-      allow(local_store).to receive(:ingest).and_raise(failure)
-      expect(client).to receive(:handle_exception).with(
-        an_instance_of(IOError), level: :warn, operation: :outcome_apollo_ingest, source_class: 'IOError'
-      ) do |error|
-        expect(error.message).not_to include('private task details')
-        expect(error.instance_variables).to be_empty
-        expect(error.cause).to be_nil
-        expect(error.backtrace).not_to be_empty
-        expect(error.backtrace.join).not_to include('/private', 'secret.rb')
+    it 'reports the original writer exception and backtrace while preserving the technical outcome' do
+      failure = Errno::ENOSPC.new('writer unavailable')
+      allow(local_store).to receive(:ingest) { raise failure }
+      expect(client).to receive(:handle_exception).with(equal(failure), level: :warn, operation: :outcome_apollo_ingest) do |error|
+        expect(error.backtrace.first).to include(File.basename(__FILE__))
       end
-      expect(client.process_outcome(**completed_payload)).to include(success: true, outcome: true)
+
+      result = client.process_outcome(**completed_payload, result: { body: 'private task details' })
+      expect(result).to include(success: true, outcome: true)
+      expect(result[:updates][:lesson]).to include(evidence: :technical_execution)
+      expect(Legion::JSON.dump(result)).not_to match(/private task details|writer unavailable/)
+    end
+
+    it 'does not turn writer programming errors into publication warnings' do
+      allow(local_store).to receive(:ingest).and_raise(ArgumentError, 'bad keyword')
+      expect(client).not_to receive(:handle_exception)
+      expect { client.process_outcome(**completed_payload) }.to raise_error(ArgumentError, 'bad keyword')
     end
 
     it 'passes private access scope to the local Apollo writer' do

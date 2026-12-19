@@ -114,10 +114,7 @@ module Legion
 
                 write_apollo_lesson(writer: Legion::Apollo::Local, lesson: lesson, source_agent: source)
               rescue IOError, SystemCallError => e
-                error = IOError.new('Unable to read lesson policy')
-                frames = e.backtrace_locations || caller_locations(0, 8)
-                error.set_backtrace(frames.first(8).map { |frame| "#{File.basename(frame.path)}:#{frame.lineno}:in '#{frame.base_label}'" })
-                handle_exception(error, level: :warn, operation: :outcome_lesson_policy, source_class: e.class.name)
+                handle_exception(e, level: :warn, operation: :outcome_lesson_policy)
               end
 
               def private_outcome?(payload)
@@ -143,10 +140,7 @@ module Legion
                 domain_id = resolve_domain_id(meta, domain)
                 meta.record_learning_episode(domain_id: domain_id, success: success)
               rescue IOError, SystemCallError => e
-                error = IOError.new('Unable to update task model')
-                frames = e.backtrace_locations || caller_locations(0, 8)
-                error.set_backtrace(frames.first(8).map { |frame| "#{File.basename(frame.path)}:#{frame.lineno}:in '#{frame.base_label}'" })
-                handle_exception(error, level: :warn, operation: :outcome_meta_learning, source_class: e.class.name)
+                handle_exception(e, level: :warn, operation: :outcome_meta_learning)
                 { error: :meta_learning_failed }
               end
 
@@ -154,10 +148,7 @@ module Legion
                 lr = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.learning_rate_client
                 lr.record_prediction(correct: success, domain: domain.to_sym)
               rescue IOError, SystemCallError => e
-                error = IOError.new('Unable to update task model')
-                frames = e.backtrace_locations || caller_locations(0, 8)
-                error.set_backtrace(frames.first(8).map { |frame| "#{File.basename(frame.path)}:#{frame.lineno}:in '#{frame.base_label}'" })
-                handle_exception(error, level: :warn, operation: :outcome_learning_rate, source_class: e.class.name)
+                handle_exception(e, level: :warn, operation: :outcome_learning_rate)
                 { error: :learning_rate_failed }
               end
 
@@ -170,10 +161,7 @@ module Legion
                 difficulty = payload[:complexity]&.to_f || Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::DEFAULT_DIFFICULTY
                 sc.attempt_scaffolded_task(scaffold_id: scaffold.id, difficulty: difficulty, success: success)
               rescue IOError, SystemCallError => e
-                error = IOError.new('Unable to update task model')
-                frames = e.backtrace_locations || caller_locations(0, 8)
-                error.set_backtrace(frames.first(8).map { |frame| "#{File.basename(frame.path)}:#{frame.lineno}:in '#{frame.base_label}'" })
-                handle_exception(error, level: :warn, operation: :outcome_scaffolding, source_class: e.class.name)
+                handle_exception(e, level: :warn, operation: :outcome_scaffolding)
                 { error: :scaffolding_failed }
               end
 
@@ -200,10 +188,7 @@ module Legion
                   identity_id:             nil
                 )
               rescue IOError, SystemCallError => e
-                error = IOError.new('Unable to store local lesson')
-                frames = e.backtrace_locations || caller_locations(0, 8)
-                error.set_backtrace(frames.first(8).map { |frame| "#{File.basename(frame.path)}:#{frame.lineno}:in '#{frame.base_label}'" })
-                handle_exception(error, level: :warn, operation: :outcome_apollo_ingest, source_class: e.class.name)
+                handle_exception(e, level: :warn, operation: :outcome_apollo_ingest)
               end
             end
           end

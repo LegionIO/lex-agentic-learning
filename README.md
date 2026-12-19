@@ -157,6 +157,12 @@ GAIA events and unreadable publication settings. The extension settings under
 `extensions.agentic.learning` default to `write_to_apollo: true` and `min_lesson_severity: 0.3`.
 A local writer and its GAIA visibility policy must both be available.
 
+The listener passes the original I/O exception to `handle_exception` at
+`:warn` with the operation name. It adds no task payload to the exception
+metadata or returned result. A failed model update sets `success: false`
+and reports an error code for that model. A policy or Apollo write failure
+preserves the technical outcome. Programming errors propagate.
+
 ## Private initiative feedback
 
 Require `legion/extensions/agentic/learning/outcome_listener/helpers/initiative_attempts`

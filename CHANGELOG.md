@@ -19,6 +19,7 @@
 - Discover Apollo's local writer independently of the full client. A reference-only installation keeps the technical result without publishing a lesson.
 
 ### Fixed
+- Pass original model, publication policy and Apollo I/O exceptions to `handle_exception` so warnings retain their real class and backtrace. Keep task payloads out of added metadata and results.
 - Retain the 0.1.13 terminal task checks, shared listener state and bounded delivery deduplication when running from a local checkout. Mark lessons as technical evidence. Send eligible lessons only to private local Apollo storage and skip publication when the policy cannot be read.
 
 ## [0.1.13] - 2026-10-29

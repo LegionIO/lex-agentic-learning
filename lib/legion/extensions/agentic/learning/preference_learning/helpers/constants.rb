@@ -18,14 +18,6 @@ module Legion
               MAX_OPTIONS     = 200
               MAX_COMPARISONS = 1000
               MAX_HISTORY     = 500
-
-              DEFAULT_PREFERENCE  = 0.5
-              PREFERENCE_FLOOR    = 0.0
-              PREFERENCE_CEILING  = 1.0
-
-              WIN_BOOST     = 0.08
-              LOSS_PENALTY  = 0.06
-              DECAY_RATE    = 0.01
             end
           end
         end

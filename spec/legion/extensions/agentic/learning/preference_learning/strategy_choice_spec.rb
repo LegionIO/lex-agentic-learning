@@ -17,6 +17,19 @@ RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning do
   end
 
   describe '.choose_strategy' do
+    it 'uses the configured neutral score and decision decay independently of background decay' do
+      policy = { default_preference: 0.2, preference_ceiling: 0.9, win_boost: 0.1, decay_rate: 1.0, decision_decay: 0.0 }
+      allow(Legion::Settings).to receive(:[]).and_call_original
+      allow(Legion::Settings).to receive(:[]).with(:extensions).and_return({ agentic: { learning: { preference_learning: policy } } })
+      votes = [rated(id: 'a'), rated(id: 'b')]
+      expect(choose(events: votes, options: [:rollback])).to include(choice: 'rollback', confidence: 0.285714)
+      expect(choose(events: votes)[:ranked].first[:score]).to eq(0.4)
+      policy[:decision_decay] = 1.0
+      expect(choose(events: votes)[:ranked].first[:score]).to eq(0.3)
+      policy[:decision_decay] = 0.0
+      expect(choose(events: Array.new(12) { |id| rated(id: id) })).to include(confidence: 1.0)
+    end
+
     it 'ranks only offered actions, and attributes each comparison to both sides' do
       result = choose(events: [comparison(id: 'c1'), comparison(id: 'c2')])
       expect(result).to include(status: :chosen, choice: 'rollback', evidence_ids: %w[c1 c2])

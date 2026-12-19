@@ -74,31 +74,57 @@ optional `source` must be `human` or `explicit`. The caller verifies attribution
 and authority. Successful tasks, silence, retries and channel activity provide
 no preference evidence.
 
-Each call rebuilds the ranking from at most 32 recent valid decisions. Every
-independent decision moves earlier scores 25% toward neutral before updating its
-targets. The leading action needs at least two wins and a score at least 0.08
-above both neutral and the next action. Confidence is twice that margin, on a
-zero-to-one scale. It measures separation between alternatives. On
+Each call rebuilds the ranking from at most 32 recent valid decisions. By default,
+each independent decision moves earlier scores 25% toward neutral before updating
+its targets. The leading action needs at least two wins and a score at least 0.08
+above both neutral and the next action. Confidence divides that margin by the
+distance from neutral to the ceiling, giving twice the margin at the defaults. On
 abstention, `choice` is nil and `reason` explains why. Each ranked action includes
 its score, wins, losses and evidence IDs. The decision has no external effects.
 
+### Preference settings
+
+Set any subset of these defaults under `extensions.agentic.learning.preference_learning`.
+
+```json
+{
+  "decay_rate": 0.01,
+  "decision_decay": 0.25,
+  "default_preference": 0.5,
+  "preference_floor": 0.0,
+  "preference_ceiling": 1.0,
+  "win_boost": 0.08,
+  "loss_penalty": 0.06
+}
+```
+
+`decay_rate` applies during a background update. An explicit `decay_all(rate:)`
+overrides it for one call. `decision_decay` applies once per independent decision
+during replay. A replay uses one settings snapshot. New options start at
+`default_preference` and decay toward it. Feedback stays within the configured
+bounds. Values must be finite numbers from zero to one, with the floor strictly
+below the default and the ceiling strictly above it. Invalid settings raise
+`ArgumentError` before a score changes.
+
 ## Predicting a follow-up
 
-`Legion::Extensions::Agentic::Learning::Habit.forecast_follow_up` learns what a person usually asks for after a task.
+LegionIO registers `Legion::Extensions::Agentic::Learning::Runners::Forecast`
+with one local operation, `forecast_follow_up`. The standalone Habit client
+includes the same runner. No extra subscription, HTTP route or MCP tool is needed.
 The caller supplies chronological episodes for one authenticated person, agent,
 relationship and project. Keep at most 256 entries. Each entry captures the first
 actual follow-up in an independent conversation. Supply the earlier prediction
 in `predicted`, or nil if GAIA abstained.
 
 ```ruby
-require 'legion/extensions/agentic/learning/habit/forecast'
+require 'legion/extensions/agentic/learning/habit/client'
 
 episodes = [
   { id: 'e1', task: 'release_review', conversation: 'c1', follow_up: 'sources', predicted: nil },
   { id: 'e2', task: 'release_review', conversation: 'c2', follow_up: 'sources', predicted: nil },
   { id: 'e3', task: 'release_review', conversation: 'c3', follow_up: 'sources', predicted: nil }
 ]
-prediction = Legion::Extensions::Agentic::Learning::Habit.forecast_follow_up(
+prediction = Legion::Extensions::Agentic::Learning::Habit::Client.new.forecast_follow_up(
   task: 'release_review', episodes: episodes
 )
 prediction[:focus] # => 'sources'
@@ -110,6 +136,8 @@ is accepted beyond the keys shown. The caller authenticates and scopes the
 events before projection. Replayed IDs, generated content, missing outcomes and
 unknown labels add no evidence.
 
+Successful evaluation returns `success: true` for both predictions and
+abstentions. Invalid tasks or malformed histories return `success: false`.
 The forecast requires three matching observations in the last four eligible
 conversations, including both of the latest two. A change immediately pauses
 prediction. Three new consistent conversations can reverse the forecast.
@@ -131,8 +159,8 @@ A local writer and its GAIA visibility policy must both be available.
 
 ## Private initiative feedback
 
-Require `legion/extensions/agentic/learning/outcome_listener/initiative_attempts`
-and call `Legion::Extensions::Agentic::Learning::OutcomeListener.initiative_attempts(scope:, history:, agent_id:, identity:, generation:)`.
+Require `legion/extensions/agentic/learning/outcome_listener/helpers/initiative_attempts`
+and call `Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::InitiativeAttempts.replay(scope:, history:, agent_id:, identity:, generation:)`.
 The caller authenticates the events and supplies at most 128 records in
 chronological order. The scope is the SHA-256 hex digest of the Legion JSON
 array of agent ID, pseudonymous identity digest and generation digest.

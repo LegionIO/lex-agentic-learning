@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
-require 'legion/extensions/agentic/learning/outcome_listener/initiative_attempts'
+require 'legion/extensions/agentic/learning/outcome_listener/helpers/initiative_attempts'
 
-RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener, '.initiative_attempts' do
+RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::InitiativeAttempts, '.replay' do
   let(:owner) { { agent_id: 'one', identity: digest(value: 'reader'), generation: digest(value: 'project') } }
   let(:scope) { digest(value: Legion::JSON.dump(owner.values)) }
   let(:attempt) do
@@ -17,8 +17,8 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener, '.initiat
   end
 
   def replay(rows:, **)
-    described_class.initiative_attempts(scope: scope, history: rows, agent_id: owner[:agent_id],
-                                        identity: owner[:identity], generation: owner[:generation], **)
+    described_class.replay(scope: scope, history: rows, agent_id: owner[:agent_id],
+                           identity: owner[:identity], generation: owner[:generation], **)
   end
 
   it 'projects typed decisions and their exact supporting IDs without any original content' do
@@ -56,6 +56,22 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener, '.initiat
       { internal: true }, { quoted: true }, { forwarded: true }, { source: 'system' }
     ]
     variants.each { |fields| expect(replay(rows: [attempt, check, benefit.merge(fields)])).to eq(replay(rows: [attempt, check])) }
+  end
+
+  it 'keeps each replay independent across interleaved owners and reused receipt IDs' do
+    other = owner.merge(agent_id: 'two')
+    other_scope = digest(value: Legion::JSON.dump(other.values))
+    events = [attempt, check, benefit].map(&:freeze).freeze
+    other_events = events.map { |row| row.merge(scope: other_scope).freeze }.freeze
+    mixed = events.zip(other_events).flatten
+    other_trial = described_class.replay(scope: other_scope, history: mixed, **other).fetch(0)
+    expect(other_trial.fetch(:check)).to include(id: check[:id], order: 3)
+    expect(other_trial.fetch(:benefit)).to include(id: benefit[:id], order: 5)
+    expect(replay(rows: other_events)).to be_empty
+    expect(replay(rows: events.drop(1))).to be_empty
+    trial = replay(rows: mixed).fetch(0)
+    expect(trial.fetch(:check)).to include(id: check[:id], order: 2)
+    expect(trial.fetch(:benefit)).to include(id: benefit[:id], order: 4)
   end
 
   it 'replaces changed human judgments once while retaining the technical result' do

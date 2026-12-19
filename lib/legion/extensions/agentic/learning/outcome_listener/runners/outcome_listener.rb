@@ -7,6 +7,10 @@ require 'legion/settings'
 require 'legion/settings/helper'
 require 'legion/settings/deep_merge'
 require 'legion/extensions/agentic/learning/settings'
+require 'legion/extensions/agentic/learning/outcome_listener/helpers/constants'
+require 'legion/extensions/agentic/learning/outcome_listener/helpers/domain_extractor'
+require 'legion/extensions/agentic/learning/outcome_listener/helpers/lesson_builder'
+require 'legion/extensions/agentic/learning/outcome_listener/helpers/listener_state'
 
 module Legion
   module Extensions
@@ -32,7 +36,7 @@ module Legion
                 return skip_outcome(:unrecognized_status) unless statuses.include?(payload[:status].to_s)
                 return skip_outcome(:missing_task_context) unless valid_task_context?(payload)
 
-                result = Legion::Extensions::Agentic::Learning::OutcomeListener::Client.outcome_mutex.synchronize do
+                result = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.outcome_mutex.synchronize do
                   process_unique_outcome(payload)
                 end
                 # Never hold the shared model lock across an Apollo call.
@@ -59,7 +63,7 @@ module Legion
 
                 source = payload[:source_agent] || payload[:agent_id]
                 key = [source.to_s.dup.freeze, message_id.dup.freeze]
-                history = Legion::Extensions::Agentic::Learning::OutcomeListener::Client.processed_outcomes
+                history = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.processed_outcomes
                 return history[key].merge(skipped: true, reason: :duplicate_outcome) if history.key?(key)
 
                 result = update_models(payload)
@@ -135,7 +139,7 @@ module Legion
               end
 
               def update_meta_learning_model(domain, success)
-                meta = Legion::Extensions::Agentic::Learning::OutcomeListener::Client.meta_client
+                meta = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.meta_client
                 domain_id = resolve_domain_id(meta, domain)
                 meta.record_learning_episode(domain_id: domain_id, success: success)
               rescue IOError, SystemCallError => e
@@ -147,7 +151,7 @@ module Legion
               end
 
               def update_learning_rate_model(domain, success)
-                lr = Legion::Extensions::Agentic::Learning::OutcomeListener::Client.learning_rate_client
+                lr = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.learning_rate_client
                 lr.record_prediction(correct: success, domain: domain.to_sym)
               rescue IOError, SystemCallError => e
                 error = IOError.new('Unable to update task model')
@@ -158,7 +162,7 @@ module Legion
               end
 
               def update_scaffolding_model(domain, success, payload)
-                sc = Legion::Extensions::Agentic::Learning::OutcomeListener::Client.scaffolding_client
+                sc = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.scaffolding_client
                 scaffolds = sc.engine.by_domain(domain: domain)
                 return { skipped: true, reason: :no_scaffold } if scaffolds.empty?
 
@@ -174,7 +178,7 @@ module Legion
               end
 
               def resolve_domain_id(meta, domain)
-                map = Legion::Extensions::Agentic::Learning::OutcomeListener::Client.domain_map
+                map = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.domain_map
                 return map[domain] if map.key?(domain)
 
                 result = meta.create_learning_domain(name: domain)

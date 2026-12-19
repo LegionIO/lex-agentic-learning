@@ -16,7 +16,6 @@ module Legion
               LABEL = /\A[a-z][a-z0-9_.-]{0,63}\z/
               FIELDS = %i[id task agent_id identity source supersedes action outcome winner loser].freeze
               WINDOW = 32
-              DECISION_DECAY = 0.25
               MIN_WINS = 2
               MIN_MARGIN = 0.08
 
@@ -36,10 +35,11 @@ module Legion
                 return abstain(:invalid_evidence) unless evidence.is_a?(Array)
 
                 events = active_events(evidence)
-                ranked = replay(events)
+                policy = Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.current
+                ranked = replay(events, policy)
                 return abstain(:no_evidence, ranked: ranked) if events.empty?
 
-                decision(events, ranked)
+                decision(events, ranked, policy)
               end
 
               private
@@ -121,11 +121,11 @@ module Legion
                 end
               end
 
-              def replay(events)
-                engine = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::PreferenceEngine.new
+              def replay(events, policy)
+                engine = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::PreferenceEngine.new(policy: policy)
                 ids = @options.to_h { |name| [name, engine.register_option(label: name, domain: @task).fetch(:id)] }
                 events.each_value do |winner, loser|
-                  engine.decay_all(rate: DECISION_DECAY)
+                  engine.decay_all(rate: policy[:decision_decay])
                   if winner && loser
                     engine.record_comparison(winner_id: ids.fetch(winner), loser_id: ids.fetch(loser))
                   else
@@ -140,19 +140,19 @@ module Legion
                 ranked.sort_by { |row| [-row[:score], row[:action]] }
               end
 
-              def decision(events, ranked)
+              def decision(events, ranked, policy)
                 best, alternative = ranked
                 action = best.fetch(:action)
                 # A direct rejection invalidates earlier support for that action.
                 recent = events.values.reverse.take_while { |winner, loser| winner || loser != action }
                 return abstain(:insufficient_support, ranked: ranked, events: events) if recent.count { |winner, _| winner == action } < MIN_WINS
 
-                baseline = [Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Constants::DEFAULT_PREFERENCE,
-                            alternative&.fetch(:score).to_f].max
+                baseline = [policy[:default_preference], alternative&.fetch(:score).to_f].max
                 margin = (best[:score] - baseline).round(6)
                 return abstain(:uncertain, ranked: ranked, events: events) if margin < MIN_MARGIN
 
-                { status: :chosen, choice: action, reason: :human_preference, confidence: (2 * margin).round(6),
+                confidence = margin.fdiv(policy[:preference_ceiling] - policy[:default_preference]).clamp(0.0, 1.0)
+                { status: :chosen, choice: action, reason: :human_preference, confidence: confidence.round(6),
                   ranked: ranked, evidence_ids: events.keys }
               end
 

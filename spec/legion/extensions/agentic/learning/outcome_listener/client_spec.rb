@@ -10,6 +10,21 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client do
     expect(client).to respond_to(:process_outcome)
   end
 
+  it 'shares the helper lock and delivery history with direct runner dispatch across resets' do
+    state = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState
+    runner = Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::OutcomeListener
+    lock = state.outcome_mutex
+    input = { runner_class: 'Legion::Extensions::Http::Runners::Get', function: 'fetch', status: 'task.completed', message_id: 'm-1' }
+    2.times do
+      expect(described_class.outcome_mutex).to equal(lock)
+      expect(runner.process_outcome(**input)).to include(success: true)
+      expect(described_class.new.process_outcome(**input)).to include(skipped: true, reason: :duplicate_outcome)
+      expect(state.meta_client.meta_learning_stats[:episode_count]).to eq(1)
+      described_class.reset!
+      expect(state.processed_outcomes).to be_empty
+    end
+  end
+
   describe '.meta_client' do
     it 'returns a MetaLearning::Client' do
       expect(described_class.meta_client).to be_a(

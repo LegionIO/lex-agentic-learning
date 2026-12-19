@@ -1,8 +1,10 @@
 # frozen_string_literal: true
 
-require 'legion/extensions/agentic/learning/habit/forecast'
+require 'legion/extensions/agentic/learning/runners/forecast'
 
-RSpec.describe Legion::Extensions::Agentic::Learning::Habit do
+RSpec.describe Legion::Extensions::Agentic::Learning::Runners::Forecast do
+  subject(:runner) { Object.new.extend(described_class) }
+
   let(:task) { 'release_review' }
   let(:repeated) { [episode(number: 1), episode(number: 2), episode(number: 3)] }
 
@@ -11,15 +13,28 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Habit do
   end
 
   def predict(history:, domain: task, **)
-    described_class.forecast_follow_up(task: domain, episodes: history)
+    runner.forecast_follow_up(task: domain, episodes: history)
   end
 
-  describe '.forecast_follow_up' do
+  describe '#forecast_follow_up' do
+    it 'declares one local operation without exposing validation helpers or routes' do
+      expect(described_class.public_instance_methods(false)).to eq([:forecast_follow_up])
+      expect(described_class.methods(false)).to be_empty
+      expect(described_class.skip_routes).to eq([:forecast_follow_up])
+      expect(Legion::Extensions::Agentic::Learning.remote_invocable?).to be(false)
+      expect(Legion::Extensions::Agentic::Learning.mcp_tools?).to be(false)
+    end
+
+    it 'returns the same prediction through the standalone Habit client and a hosted receiver' do
+      client = Legion::Extensions::Agentic::Learning::Habit::Client.new
+      expect(client.forecast_follow_up(task: task, episodes: repeated)).to eq(predict(history: repeated))
+    end
+
     it 'requires three independent observations and reports only supporting receipt IDs' do
-      expect(predict(history: [])).to include(status: :abstained, reason: :insufficient_history, support: 0, opportunities: 0)
+      expect(predict(history: [])).to include(success: true, status: :abstained, reason: :insufficient_history, support: 0, opportunities: 0)
       expect(predict(history: repeated.first(2))).to include(status: :abstained, focus: nil, support: 2, opportunities: 2)
       expect(predict(history: repeated)).to eq(
-        status: :predicted, reason: :repeated_sequence, focus: 'sources', support: 3, opportunities: 3,
+        success: true, status: :predicted, reason: :repeated_sequence, focus: 'sources', support: 3, opportunities: 3,
         evidence_ids: %w[event:1 event:2 event:3], correct: 0, evaluated: 0
       )
     end
@@ -85,8 +100,8 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Habit do
     end
 
     it 'fails closed on invalid tasks and oversized or malformed input' do
-      expect(predict(history: repeated, domain: 'unexpected_task')).to include(status: :abstained, reason: :invalid_task)
-      expect(predict(history: {})).to include(status: :abstained, reason: :invalid_history)
+      expect(predict(history: repeated, domain: 'unexpected_task')).to include(success: false, status: :abstained, reason: :invalid_task)
+      expect(predict(history: {})).to include(success: false, status: :abstained, reason: :invalid_history)
       expect(predict(history: Array.new(257) { |i| episode(number: i) })).to include(status: :abstained, reason: :invalid_history)
     end
 

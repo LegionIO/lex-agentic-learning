@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
-RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning do
+require 'legion/extensions/agentic/learning/preference_learning/helpers/strategy_choice'
+
+RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::StrategyChoice do
   let(:task) { 'release_review' }
   let(:options) { %w[compatibility rollback verification] }
 
@@ -13,10 +15,54 @@ RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning do
   end
 
   def choose(events:, **)
-    described_class.choose_strategy(task: task, options: options, evidence: events, **)
+    described_class.choose(task: task, options: options, evidence: events, **)
   end
 
-  describe '.choose_strategy' do
+  describe '.choose' do
+    it 'exposes a stateless helper and uses one policy snapshot for the entire replay' do
+      expect(described_class).to be_an_instance_of(Module)
+      expect(described_class).to respond_to(:choose, :active_events, :preference, :replay, :decision)
+      expect(Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings).to receive(:current).once.and_call_original
+
+      result = choose(events: [rated(id: 'one'), rated(id: 'two')])
+      expect(result.keys).to contain_exactly(:status, :choice, :reason, :confidence, :ranked, :evidence_ids)
+      expect(result).to include(status: :chosen, choice: 'rollback', reason: :human_preference, confidence: 0.28)
+    end
+
+    context 'with a configured strategy policy' do
+      let(:policy) { {} }
+
+      before do
+        allow(Legion::Settings).to receive(:[]).and_call_original
+        allow(Legion::Settings).to receive(:[]).with(:extensions).and_return({ agentic: { learning: { preference_learning: policy } } })
+      end
+
+      it 'keeps only recent eligible receipts and blocks replays even after eviction' do
+        policy[:strategy_window] = 3
+        earlier = rated(id: 'old', action: 'compatibility')
+        retained = %w[a b c].map { |id| rated(id: id) }
+        ignored = [rated(id: 'tool', source: :tool), earlier, rated(id: 'late', supersedes: 'old')]
+        result = choose(events: [earlier] + retained + ignored)
+        expect(result).to include(choice: 'rollback', evidence_ids: %w[a b c])
+        expect(result[:ranked].first).to include(wins: 3, losses: 0, evidence_ids: %w[a b c])
+      end
+
+      it 'requires the configured number of fresh wins after a rejection' do
+        policy.merge!(strategy_window: 6, min_wins: 3)
+        events = [rated(id: 'a'), rated(id: 'b'), rated(id: 'veto', outcome: :rejected), rated(id: 'c'), rated(id: 'd')]
+        expect(choose(events: events, min_wins: 1)).to include(choice: nil, reason: :insufficient_support)
+        expect(choose(events: events + [rated(id: 'e')])).to include(status: :chosen, choice: 'rollback')
+      end
+
+      it 'requires the configured margin and includes the exact threshold' do
+        votes = [rated(id: 'a'), rated(id: 'b')]
+        policy[:min_margin] = 0.15
+        expect(choose(events: votes, min_margin: 0)).to include(status: :abstained, reason: :uncertain)
+        policy[:min_margin] = 0.14
+        expect(choose(events: votes)).to include(status: :chosen, choice: 'rollback', confidence: 0.28)
+      end
+    end
+
     it 'uses the configured neutral score and decision decay independently of background decay' do
       policy = { default_preference: 0.2, preference_ceiling: 0.9, win_boost: 0.1, decay_rate: 1.0, decision_decay: 0.0 }
       allow(Legion::Settings).to receive(:[]).and_call_original

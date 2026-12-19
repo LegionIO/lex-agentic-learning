@@ -15,10 +15,36 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Helpers::PreferenceSetting
   it 'retains the previous defaults when the host has not installed extension settings' do
     learning.clear
     expect(described_class.current).to eq(
-      decay_rate: 0.01, decision_decay: 0.25, default_preference: 0.5,
+      decay_rate: 0.01, decision_decay: 0.25, strategy_window: 32, min_wins: 2, min_margin: 0.08, default_preference: 0.5,
       preference_floor: 0.0, preference_ceiling: 1.0, win_boost: 0.08, loss_penalty: 0.06
     )
     expect(learning).to be_empty
+  end
+
+  it 'validates integer counts separately from score fractions and preserves partial overrides' do
+    configured.merge!(strategy_window: 12, min_wins: 4)
+    snapshot = described_class.current
+    expect(snapshot).to include(strategy_window: 12, min_wins: 4, min_margin: 0.08)
+    expect(snapshot).to be_frozen
+    expect(configured).to eq(strategy_window: 12, min_wins: 4)
+    configured.merge!(strategy_window: 2, min_wins: 2, min_margin: 0.1)
+    expect(described_class.current).to include(strategy_window: 2, min_wins: 2, min_margin: 0.1)
+    expect(snapshot).to include(strategy_window: 12, min_wins: 4, min_margin: 0.08)
+  end
+
+  it 'rejects fractional or unsafe evidence counts and nonpositive or nonfinite margins' do
+    {
+      strategy_window: [1, 33, 2.0, '8', nil],
+      min_wins:        [1, 33, 2.5, '2', nil],
+      min_margin:      [0, -0.01, 1.01, Float::INFINITY, Float::NAN, '0.08', nil, false]
+    }.each do |field, invalid_values|
+      invalid_values.each do |value|
+        configured.replace(field => value)
+        expect { described_class.current }.to raise_error(ArgumentError, /preference_learning\.#{field}/)
+      end
+    end
+    configured.replace(strategy_window: 3, min_wins: 4)
+    expect { described_class.current }.to raise_error(ArgumentError, /min_wins/)
   end
 
   it 'applies partial overrides to new options, feedback, clamping and decay without changing the caller settings' do

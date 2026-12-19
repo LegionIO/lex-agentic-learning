@@ -54,9 +54,9 @@ judgment. A correction carries a new ID and identifies the earlier decision in
 Omit both fields on the call and rows only for already partitioned evidence.
 
 ```ruby
-require 'legion/extensions/agentic/learning/preference_learning'
+require 'legion/extensions/agentic/learning/preference_learning/helpers/strategy_choice'
 
-choice = Legion::Extensions::Agentic::Learning::PreferenceLearning.choose_strategy(
+choice = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::StrategyChoice.choose(
   task: :release_review,
   options: %i[rollback compatibility],
   evidence: [
@@ -67,20 +67,21 @@ choice = Legion::Extensions::Agentic::Learning::PreferenceLearning.choose_strate
 choice[:choice] # => 'rollback'
 ```
 
-Use `accepted` or `rejected` for feedback about one delivered action. Rejection
-requires two fresh endorsements before that choice is eligible again. Use
-`winner` and `loser` for an actual choice between two available actions. An
-optional `source` must be `human` or `explicit`. The caller verifies attribution
-and authority. Successful tasks, silence, retries and channel activity provide
-no preference evidence.
+Use `accepted` or `rejected` for feedback about one delivered action. A rejection
+resets the count of endorsements for that action. Use `winner` and `loser` for
+an actual choice between two available actions. An optional `source` must be
+`human` or `explicit`. The caller verifies attribution and authority.
+Successful tasks, silence, retries and channel activity provide no preference
+evidence.
 
-Each call rebuilds the ranking from at most 32 recent valid decisions. By default,
-each independent decision moves earlier scores 25% toward neutral before updating
-its targets. The leading action needs at least two wins and a score at least 0.08
-above both neutral and the next action. Confidence divides that margin by the
-distance from neutral to the ceiling, giving twice the margin at the defaults. On
-abstention, `choice` is nil and `reason` explains why. Each ranked action includes
-its score, wins, losses and evidence IDs. The decision has no external effects.
+The helper holds no state between calls. By default it ranks the last 32 valid
+decisions. Each independent decision moves earlier scores 25% toward neutral
+before updating its targets. The leading action needs at least two wins and a
+score at least 0.08 above both neutral and the next action. Confidence divides
+that margin by the distance from neutral to the ceiling, giving twice the
+margin at the defaults. On abstention, `choice` is nil and `reason` explains
+why. Each ranked action includes its score, wins, losses and evidence IDs.
+The decision has no external effects.
 
 ### Preference settings
 
@@ -90,6 +91,9 @@ Set any subset of these defaults under `extensions.agentic.learning.preference_l
 {
   "decay_rate": 0.01,
   "decision_decay": 0.25,
+  "strategy_window": 32,
+  "min_wins": 2,
+  "min_margin": 0.08,
   "default_preference": 0.5,
   "preference_floor": 0.0,
   "preference_ceiling": 1.0,
@@ -102,8 +106,13 @@ Set any subset of these defaults under `extensions.agentic.learning.preference_l
 overrides it for one call. `decision_decay` applies once per independent decision
 during replay. A replay uses one settings snapshot. New options start at
 `default_preference` and decay toward it. Feedback stays within the configured
-bounds. Values must be finite numbers from zero to one, with the floor strictly
-below the default and the ceiling strictly above it. Invalid settings raise
+bounds.
+
+`strategy_window` is an integer from 2 to 32. `min_wins` is an integer from 2
+through that window size. Only wins after the latest direct rejection count.
+`min_margin` must be a positive finite number no greater than 1. The remaining
+settings accept finite fractions from zero to one, with the floor strictly below
+the default and the ceiling strictly above it. Invalid settings raise
 `ArgumentError` before a score changes.
 
 ## Predicting a follow-up

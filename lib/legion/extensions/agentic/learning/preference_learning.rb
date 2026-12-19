@@ -13,12 +13,6 @@ module Legion
     module Agentic
       module Learning
         module PreferenceLearning
-          # A read-only decision. The caller owns the evidence, relationship and lifecycle.
-          def self.choose_strategy(task:, options:, evidence:, agent_id: nil, identity: nil, **)
-            Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::StrategyChoice.new(
-              task: task, options: options, agent_id: agent_id, identity: identity
-            ).choose(evidence: evidence)
-          end
         end
       end
     end

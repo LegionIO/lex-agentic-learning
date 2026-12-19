@@ -8,10 +8,11 @@
 ### Added
 - `Legion::Extensions::Agentic::Learning::Runners::Forecast#forecast_follow_up` predicts a recurring human request from independent conversations. The local runner tracks correct and incorrect predictions without registering a public route or tool.
 - `Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::InitiativeAttempts.replay` connects an attempt to verification and subsequent human feedback. Each call uses only the supplied scope and history.
-- `Legion::Extensions::Agentic::Learning::PreferenceLearning.choose_strategy` ranks available actions from independent human decisions and returns the supporting receipt IDs. Sparse or ambiguous evidence makes the learner abstain.
+- `Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::StrategyChoice.choose` ranks available actions from independent human decisions and returns the supporting receipt IDs. Sparse or ambiguous evidence makes the learner abstain.
 - `Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::PreferenceEngine#record_feedback` scores a single accepted or rejected action.
 
 ### Changed
+- Configure strategy replay with `strategy_window`, `min_wins` and `min_margin` under `extensions.agentic.learning.preference_learning`. The stateless helper defaults to 32 decisions, two wins and a 0.08 margin.
 - Read decay rates, neutral score, score bounds and feedback weights from `extensions.agentic.learning.preference_learning`. Existing defaults and explicit per-call decay rates are preserved.
 - Share the outcome lock, models and deduplication history through `OutcomeListener::Helpers::ListenerState` across runner and client calls.
 - Require `legion-settings >= 1.4.5` to merge nested extension defaults without replacing configured values. Read publication policy from the extension settings and check the original event against the local Apollo visibility policy before writing.

@@ -15,6 +15,11 @@ module Legion
 
             def_delegators Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState,
                            :outcome_mutex, :meta_client, :scaffolding_client, :learning_rate_client, :domain_map, :processed_outcomes, :reset!
+
+            # The 0.1.13 standalone client accepts a positional task envelope.
+            def process_outcome(payload = {}, **fields)
+              super(**payload, **fields)
+            end
           end
         end
       end

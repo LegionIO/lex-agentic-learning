@@ -17,7 +17,7 @@ module Legion
             attr_reader :rate_model
 
             def initialize(rate_model: nil, **)
-              @rate_model = rate_model || Helpers::RateModel.new
+              @rate_model = rate_model || Legion::Extensions::Agentic::Learning::LearningRate::Helpers::RateModel.new
             end
           end
         end

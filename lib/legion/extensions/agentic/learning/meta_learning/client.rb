@@ -19,7 +19,7 @@ module Legion
             private
 
             def engine
-              @engine ||= Helpers::MetaLearningEngine.new
+              @engine ||= Legion::Extensions::Agentic::Learning::MetaLearning::Helpers::MetaLearningEngine.new
             end
           end
         end

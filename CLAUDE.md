@@ -7,7 +7,7 @@
 Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bundles 15 sub-modules into one loadable unit under `Legion::Extensions::Agentic::Learning`.
 
 **Gem**: `lex-agentic-learning`
-**Version**: 0.1.8
+**Version**: 0.1.15
 **Namespace**: `Legion::Extensions::Agentic::Learning`
 
 ## Sub-Modules
@@ -43,7 +43,7 @@ All actors extend `Legion::Extensions::Actors::Every` or `Actors::Subscription`.
 | `Learning::PreferenceLearning::Actors::Decay` | Every | 300s | `PreferenceLearning#decay` |
 | `Learning::OutcomeListener::Actor::OutcomeListener` | Subscription | task outcome events | `OutcomeListener#process_outcome` |
 
-`OutcomeListener` is a **Subscription** actor (not Every). It is guarded by `defined?(Legion::Extensions::Actors::Subscription)` and requires transport to be connected. Enabled/disabled via `Legion::Settings.dig(:agentic, :learning, :outcome_listener)` (defaults to enabled). On receiving a task outcome event, it triggers cross-model updates to meta-learning, learning rate, and scaffolding; optionally writes lessons to Apollo.
+The optional nested `OutcomeListener` subscription requires a host binding and connected transport. Set `extensions.agentic.learning.outcome_listener.enabled` to false to skip work on every delivery path. Eligible task outcomes update meta-learning, learning rate and scaffolding, with optional private lessons in local Apollo.
 
 ## Dependencies
 
@@ -53,8 +53,8 @@ All actors extend `Legion::Extensions::Actors::Every` or `Actors::Subscription`.
 | `legion-crypt` >= 1.4.9 | Encryption/Vault |
 | `legion-data` >= 1.4.17 | DB persistence |
 | `legion-json` >= 1.2.1 | JSON serialization |
-| `legion-logging` >= 1.3.2 | Logging |
-| `legion-settings` >= 1.3.14 | Settings |
+| `legion-logging` >= 1.5.0 | Logging |
+| `legion-settings` >= 1.4.5 | Settings |
 | `legion-transport` >= 1.3.9 | AMQP |
 
 ## Tick Integration

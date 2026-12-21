@@ -6,6 +6,12 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Chrysalis::Runners::Cognit
   let(:engine) { Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::MetamorphosisEngine.new }
 
   describe '.create_chrysalis' do
+    it 'uses the framework logger and lets programming errors reach the caller' do
+      expect(runner.method(:log).owner).to eq(Legion::Logging::Helper)
+      allow(engine).to receive(:create_chrysalis).and_raise(ArgumentError, 'bad keyword')
+      expect { runner.create_chrysalis(engine: engine) }.to raise_error(ArgumentError, 'bad keyword')
+    end
+
     it 'returns success: true with a valid type' do
       result = runner.create_chrysalis(chrysalis_type: :silk, content: 'thought', engine: engine)
       expect(result[:success]).to be true

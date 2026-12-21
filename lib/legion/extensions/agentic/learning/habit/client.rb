@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'legion/logging'
 require 'legion/extensions/agentic/learning/habit/helpers/constants'
 require 'legion/extensions/agentic/learning/habit/helpers/action_sequence'
 require 'legion/extensions/agentic/learning/habit/helpers/habit_store'
@@ -12,6 +13,7 @@ module Legion
       module Learning
         module Habit
           class Client
+            include Legion::Logging::Helper
             include Legion::Extensions::Agentic::Learning::Habit::Runners::Habit
             include Legion::Extensions::Agentic::Learning::Runners::Forecast
 

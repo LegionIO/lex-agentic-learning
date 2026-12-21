@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require 'legion/extensions/agentic/learning/helpers/evidence_settings'
+require 'legion/extensions/agentic/learning/settings'
 
 module Legion
   module Extensions
@@ -11,17 +11,15 @@ module Legion
             module LessonBuilder
               module_function
 
-              def build(runner_class:, domain:, success:, function: nil, source_agent: nil, **options)
-                policy = options.fetch(:policy) do
-                  Legion::Extensions::Agentic::Learning::Helpers::EvidenceSettings.outcome_listener[:outcome_listener]
-                end
+              def build(runner_class:, domain:, success:, function: nil, source_agent: nil,
+                        confidence: Legion::Extensions::Agentic::Learning.settings[:outcome_listener][success ? :success_confidence : :failure_confidence], **)
                 {
                   situation:    build_situation(runner_class: runner_class, function: function),
                   outcome:      success ? :success : :failure,
                   evidence:     :technical_execution,
                   lesson:       build_lesson(domain: domain, success: success),
                   domain:       domain,
-                  confidence:   success ? policy[:success_confidence] : policy[:failure_confidence],
+                  confidence:   confidence,
                   source_agent: source_agent,
                   recorded_at:  Time.now.utc
                 }

@@ -30,20 +30,28 @@ Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bu
 
 ## Actors
 
-6 actors handle autonomous background processing:
+The submodules supply six actor classes. Hosts that use them must wire
+the nested actors explicitly. LegionIO's root extension discovery only scans
+the direct children of `actors/`.
 
 - `Learning::Curiosity::Actor::Decay` — every 300s, decays wonder salience
 - `Learning::EpistemicCuriosity::Actor::Decay` — every 300s, decays knowledge gaps
 - `Learning::Habit::Actor::Decay` — every 300s, prunes stale habits
 - `Learning::Hebbian::Actors::Decay` — every 60s, decays Hebbian assembly connection strength
 - `Learning::PreferenceLearning::Actors::Decay` — every 300s, decays older preference observations
-- `Learning::OutcomeListener::Actor::OutcomeListener` — **subscription** actor, receives task outcome events and triggers cross-model learning updates; writes lessons to Apollo when enabled
+- `Learning::OutcomeListener::Actor::OutcomeListener` handles terminal task notifications on a host-provided subscription and can write private lessons to local Apollo.
 
 ## Installation
 
 ```ruby
 gem 'lex-agentic-learning'
 ```
+
+LegionIO registers the forecast as a local runner. For standalone use, require
+the client or helper shown in each example. Its settings file registers
+`Legion::Extensions::Agentic::Learning.default_settings` with the native loader
+under `extensions.agentic.learning`. Partial overrides, explicit zeroes and
+disabled features survive registration and settings reloads.
 
 ## Choosing a strategy from human decisions
 
@@ -113,9 +121,9 @@ through that window size. Only wins after the latest direct rejection count.
 `min_margin` must be a positive finite number no greater than 1. The remaining
 settings accept finite fractions from zero to one, with the floor strictly below
 the default and the ceiling strictly above it. Invalid settings raise
-`ArgumentError` before a score changes. An engine created with an explicit `policy:` validates and
-copies that complete policy. Later changes to the caller's hash have no effect.
-Without an explicit policy, each operation uses the current extension settings.
+`ArgumentError` before a score changes. Long-lived clients read the current
+extension settings for each operation. A strategy replay uses one copy of
+the scoring values for all decisions in that call.
 
 ## Predicting a follow-up
 
@@ -159,7 +167,8 @@ with a recorded forecast and an observed follow-up. Abstentions earn no credit.
 Set `extensions.agentic.learning.forecast.max_episodes` to choose how many
 independent episodes per task to keep. The default is 256. A setting of 300
 accepts up to 300 raw rows and rejects 301 before scanning them. A setting of
-3 still accepts up to 256 raw rows. Learning filters unrelated rows, repeated
+3 still accepts up to 256 raw rows because `forecast.input_limit` defaults to
+256. Learning filters unrelated rows, repeated
 event IDs and repeated conversations before taking the latest three.
 `forecast.min_support` defaults to 3 and must be an integer from 2 through
 `max_episodes`. The decision considers up to one more observation than that
@@ -184,6 +193,7 @@ listener changes model scores or delivery history.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
+| `enabled` | true | Set to false to skip deliveries before updating models, delivery history or Apollo. |
 | `history_limit` | 1000 | Retain 1 to 1,000 recent agent and message ID pairs. A lower limit takes effect on the next delivery. |
 | `default_difficulty` | 0.5 | Scaffold difficulty for tasks missing `complexity`. An explicit zero takes precedence. |
 | `success_confidence` | 0.7 | Lesson confidence for completed tasks. |
@@ -196,7 +206,10 @@ The listener passes the original I/O exception to `handle_exception` at
 `:warn` with the operation name. It adds no task payload to the exception
 metadata or returned result. A failed model update sets `success: false`
 and reports an error code for that model. A policy or Apollo write failure
-preserves the technical outcome. Programming errors propagate.
+preserves the technical outcome when the models have already been updated.
+If the listener cannot read its model settings, it returns
+`reason: :settings_unavailable` without processing the delivery. Programming
+errors propagate.
 
 ## Private initiative feedback
 
@@ -221,18 +234,18 @@ rejection. When an earlier attempt gets a late correction, the newest attempt’
 answer also remains visible so it cannot be mistaken for a pending question.
 Changing this setting does not invalidate older receipt IDs.
 
-Callers can inspect either budget using
-`Legion::Extensions::Agentic::Learning::Helpers::EvidenceSettings.forecast[:input_limit]`
-or `Legion::Extensions::Agentic::Learning::Helpers::EvidenceSettings.initiative_attempts[:input_limit]`.
-Each read returns the larger of the declared default and the active window.
-The derived limit applies to the entire batch before filtering.
+The raw batch limit is the larger of `initiative_attempts.input_limit` (128
+by default) and `initiative_attempts.report_limit`. Forecasting uses the
+larger of `forecast.input_limit` and `forecast.max_episodes`. Each
+`input_limit` must be a positive integer. Both checks run before filtering.
 
 ## Development
 
 ```bash
 bundle install
-bundle exec rspec
-bundle exec rubocop
+mkdir -p tmp
+bundle exec rspec --format json --out tmp/rspec_results.json --format progress --out tmp/rspec_progress.txt
+bundle exec rubocop -A
 ```
 
 ## License

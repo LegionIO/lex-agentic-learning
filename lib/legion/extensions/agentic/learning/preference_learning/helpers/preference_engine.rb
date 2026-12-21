@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
-require 'legion/extensions/agentic/learning/helpers/preference_settings'
+require 'legion/extensions/agentic/learning/settings'
 require 'legion/extensions/agentic/learning/preference_learning/helpers/option'
+require 'legion/extensions/agentic/learning/preference_learning/helpers/scoring'
 
 module Legion
   module Extensions
@@ -10,10 +11,7 @@ module Legion
         module PreferenceLearning
           module Helpers
             class PreferenceEngine
-              # A replay uses one validated policy for its entire history.
-              # Long-lived clients read current settings on each operation.
-              def initialize(policy: nil, **)
-                @policy = Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.snapshot(policy: policy) unless policy.nil?
+              def initialize(**)
                 @options      = {} # id => Option
                 @comparisons  = 0
               end
@@ -23,10 +21,10 @@ module Legion
                   return { error: 'max options reached' }
                 end
 
-                policy = scoring_policy
-                option = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Option.new(label: label, domain: domain, policy: policy)
+                option = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Option.new(label: label, domain: domain)
+                attributes = option.to_h
                 @options[option.id] = option
-                option.to_h(policy: policy)
+                attributes
               end
 
               def record_comparison(winner_id:, loser_id:, **)
@@ -34,9 +32,11 @@ module Legion
                 loser  = @options[loser_id]
                 return { error: 'option not found' } unless winner && loser
 
-                policy = scoring_policy
-                winner.win!(policy: policy)
-                loser.lose!(policy: policy)
+                preferences = Legion::Extensions::Agentic::Learning.settings[:preference_learning].dup
+                Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Scoring.validate!(values: preferences)
+                bounds = preferences[:preference_floor]..preferences[:preference_ceiling]
+                winner.record!(won: true, change: preferences[:win_boost], bounds: bounds)
+                loser.record!(won: false, change: -preferences[:loss_penalty], bounds: bounds)
                 @comparisons += 1
 
                 {
@@ -55,15 +55,15 @@ module Legion
                 return { error: 'option not found' } unless option
 
                 case outcome
-                when :accepted then option.win!(policy: scoring_policy)
-                when :rejected then option.lose!(policy: scoring_policy)
+                when :accepted then option.win!
+                when :rejected then option.lose!
                 else return { error: 'invalid feedback' }
                 end
 
                 { option_id: option_id, score: option.preference_score }
               end
 
-              def predict_preference(option_a_id:, option_b_id:)
+              def predict_preference(option_a_id:, option_b_id:, **)
                 a = @options[option_a_id]
                 b = @options[option_b_id]
                 return { error: 'option not found' } unless a && b
@@ -81,19 +81,19 @@ module Legion
                 }
               end
 
-              def top_preferences(domain: nil, limit: 5)
-                serialize(filtered(domain).sort_by { |o| -o.preference_score }.first(limit))
+              def top_preferences(domain: nil, limit: 5, **)
+                filtered(domain).sort_by { |o| -o.preference_score }.first(limit).map(&:to_h)
               end
 
-              def bottom_preferences(domain: nil, limit: 5)
-                serialize(filtered(domain).sort_by(&:preference_score).first(limit))
+              def bottom_preferences(domain: nil, limit: 5, **)
+                filtered(domain).sort_by(&:preference_score).first(limit).map(&:to_h)
               end
 
-              def preferences_by_domain(domain:)
-                serialize(@options.values.select { |option| option.domain == domain }.sort_by { |option| -option.preference_score })
+              def preferences_by_domain(domain:, **)
+                @options.values.select { |option| option.domain == domain }.sort_by { |option| -option.preference_score }.map(&:to_h)
               end
 
-              def preference_stability
+              def preference_stability(**)
                 scores = @options.values.map(&:preference_score)
                 return 0.0 if scores.size < 2
 
@@ -102,42 +102,34 @@ module Legion
                 Math.sqrt(variance)
               end
 
-              def most_compared(limit: 10)
-                serialize(@options.values.sort_by { |option| -option.times_seen }.first(limit))
+              def most_compared(limit: 10, **)
+                @options.values.sort_by { |option| -option.times_seen }.first(limit).map(&:to_h)
               end
 
               def decay_all(**overrides)
-                policy = scoring_policy
-                rate = overrides.fetch(:rate, policy[:decay_rate])
-                raise ArgumentError, 'rate must be a fraction' unless Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.fraction?(value: rate)
+                preferences = Legion::Extensions::Agentic::Learning.settings[:preference_learning]
+                scoring = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Scoring
+                scoring.validate!(values: preferences)
+                rate = overrides.fetch(:rate, preferences[:decay_rate])
+                raise ArgumentError, 'rate must be a fraction' unless scoring.fraction?(value: rate)
 
-                baseline, floor, ceiling = policy.values_at(:default_preference, :preference_floor, :preference_ceiling)
+                baseline, floor, ceiling = preferences.values_at(:default_preference, :preference_floor, :preference_ceiling)
                 @options.each_value do |option|
-                  delta = (option.preference_score - baseline) * rate
-                  option.preference_score = (option.preference_score - delta).clamp(floor, ceiling)
+                  option.preference_score = scoring.decay(score: option.preference_score, neutral: baseline, rate: rate, bounds: floor..ceiling)
                 end
                 @options.size
               end
 
-              def to_h
+              def to_h(**)
                 {
                   total_options: @options.size,
                   comparisons:   @comparisons,
                   stability:     preference_stability,
-                  options:       serialize(@options.values)
+                  options:       @options.values.map(&:to_h)
                 }
               end
 
               private
-
-              def scoring_policy
-                @policy || Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.current
-              end
-
-              def serialize(options)
-                policy = scoring_policy
-                options.map { |option| option.to_h(policy: policy) }
-              end
 
               def filtered(domain)
                 return @options.values if domain.nil?

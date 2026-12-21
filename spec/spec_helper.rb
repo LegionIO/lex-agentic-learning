@@ -25,11 +25,11 @@ module Legion
 
     module Actors
       class Every
-        include Helpers::Lex
+        include Legion::Extensions::Helpers::Lex
       end
 
       class Once
-        include Helpers::Lex
+        include Legion::Extensions::Helpers::Lex
       end
     end
   end
@@ -38,6 +38,19 @@ $LOADED_FEATURES << 'legion/extensions/actors/every'
 $LOADED_FEATURES << 'legion/extensions/actors/once'
 
 require 'legion/extensions/agentic/learning'
+
+RSpec.shared_context 'isolated learning settings' do
+  let(:learning) { Legion::Settings[:extensions][:agentic][:learning] }
+
+  around do |example|
+    agentic = Legion::Settings[:extensions][:agentic]
+    original = agentic[:learning]
+    agentic[:learning] = original.transform_values(&:dup)
+    example.run
+  ensure
+    agentic[:learning] = original
+  end
+end
 
 RSpec.configure do |config|
   config.example_status_persistence_file_path = '.rspec_status'

@@ -170,23 +170,26 @@ RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning::Helper
     end
   end
 
-  describe 'an explicit scoring policy' do
-    let(:policy) { Legion::Extensions::Agentic::Learning.default_settings[:preference_learning] }
-
-    it 'preserves its own validated copy without freezing the caller' do
-      policy[:win_boost] = 0.2
-      replay = described_class.new(policy: policy, request_id: 'extra')
-      id = replay.register_option(label: 'first')[:id]
-      policy[:win_boost] = nil
-      expect(replay.record_feedback(option_id: id, outcome: :accepted)[:score]).to be_within(0.00001).of(0.7)
-      expect(replay.to_h[:options].first).to include(wins: 1, losses: 0, times_seen: 1)
-      expect(policy).not_to be_frozen
+  describe 'live scoring settings' do
+    it 'uses the active overlay without retaining it in a long-lived engine' do
+      id = engine.register_option(label: 'first')[:id]
+      changes = { win_boost: 0.2 }
+      Legion::Settings.with_overlay(extensions: { agentic: { learning: { preference_learning: changes } } }) do
+        expect(engine.record_feedback(option_id: id, outcome: :accepted)[:score]).to be_within(0.00001).of(0.7)
+      end
+      expect(engine.record_feedback(option_id: id, outcome: :accepted)[:score]).to be_within(0.00001).of(0.78)
+      expect(engine.to_h[:options].first).to include(wins: 2, losses: 0, times_seen: 2)
+      expect(changes).to eq(win_boost: 0.2)
+      expect(changes).not_to be_frozen
     end
 
-    it 'rejects malformed explicit policy before an option can be registered' do
-      [false, {}, policy.merge(win_boost: nil), policy.merge(min_wins: 1), policy.merge(loss_penalty: Float::NAN)].each do |value|
-        expect { described_class.new(policy: value) }.to raise_error(ArgumentError, /preference_learning/)
+    it 'rejects malformed inputs before registering any options' do
+      [false, { win_boost: nil }, { min_wins: 1 }, { loss_penalty: Float::NAN }].each do |value|
+        Legion::Settings.with_overlay(extensions: { agentic: { learning: { preference_learning: value } } }) do
+          expect { engine.register_option(label: 'invalid') }.to raise_error(ArgumentError, /preference_learning/)
+        end
       end
+      expect(engine.to_h[:total_options]).to eq(0)
     end
   end
 end

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require 'legion/extensions/agentic/learning/helpers/evidence_settings'
+require 'legion/extensions/agentic/learning/settings'
 require 'legion/extensions/agentic/learning/habit/helpers/forecast_history'
 require 'legion/extensions/agentic/learning/helpers/forecast_routes'
 require 'legion/extensions/definitions' if Gem.loaded_specs.key?('legionio')
@@ -11,7 +11,7 @@ module Legion
       module Learning
         module Runners
           module Forecast
-            include Legion::Extensions::Helpers::Lex if defined?(Legion::Extensions::Helpers::Lex)
+            extend self
             extend Legion::Extensions::Agentic::Learning::Helpers::ForecastRoutes
 
             # GAIA stores up to four evidence IDs in each forecast receipt.
@@ -41,14 +41,19 @@ module Legion
               task = history.task_label(value: task)
               return history.abstain(reason: :invalid_task, success: false) unless task
 
-              policy = Legion::Extensions::Agentic::Learning::Helpers::EvidenceSettings.forecast
-              return history.abstain(reason: :invalid_history, success: false) unless episodes.is_a?(Array) && episodes.size <= policy[:input_limit]
+              forecast = Legion::Extensions::Agentic::Learning.settings[:forecast]
+              raise ArgumentError, 'forecast must be a hash' unless forecast.is_a?(Hash)
+
+              window, required, input_limit = forecast.values_at(:max_episodes, :min_support, :input_limit)
+              validate_forecast_limits!(window: window, required: required, input_limit: input_limit)
+
+              # Filter duplicate and unrelated rows before applying a smaller working window.
+              return history.abstain(reason: :invalid_history, success: false) unless episodes.is_a?(Array) && episodes.size <= [window, input_limit].max
 
               # Allow one exception in the recent window. Both latest
               # independent conversations must support the same focus.
-              required = policy[:min_support]
               rows = history.independent_episodes(task: task, episodes: episodes)
-              rows = rows.last(policy[:max_episodes]) if rows.size > policy[:max_episodes]
+              rows = rows.last(window) if rows.size > window
               recent = rows.last([rows.size, required + 1].min)
               focus = recent.last&.fetch(:follow_up)
               supporting = recent.select { |row| row[:follow_up] == focus }
@@ -58,6 +63,14 @@ module Legion
 
               { success: true, status: :predicted, reason: :repeated_sequence, focus: focus,
                 evidence_ids: supporting.last(RECEIPT_LIMIT).map { |row| row[:id] }, **counts }
+            end
+
+            private
+
+            def validate_forecast_limits!(window:, required:, input_limit:)
+              raise ArgumentError, 'forecast.max_episodes must be an integer of at least 2' unless window.is_a?(Integer) && window >= 2
+              raise ArgumentError, 'forecast.min_support must be between 2 and max_episodes' unless required.is_a?(Integer) && required.between?(2, window)
+              raise ArgumentError, 'forecast.input_limit must be a positive integer' unless input_limit.is_a?(Integer) && input_limit.positive?
             end
           end
         end

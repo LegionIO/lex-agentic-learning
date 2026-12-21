@@ -4,6 +4,7 @@
 
 ### Dependencies
 - Require `legion-logging` 1.5.0 or later for native exception reporting in standalone and hosted use.
+- Require `legion-settings` 1.4.5 or later for nested defaults registration.
 
 ### Added
 - `Legion::Extensions::Agentic::Learning::Runners::Forecast#forecast_follow_up` predicts a recurring human request from independent conversations. The local runner tracks correct and incorrect predictions without registering a public route or tool.
@@ -17,12 +18,15 @@
 - Configure strategy replay with `strategy_window`, `min_wins` and `min_margin` under `extensions.agentic.learning.preference_learning`. The stateless helper defaults to 32 decisions, two wins and a 0.08 margin.
 - Read decay rates, neutral score, score bounds and feedback weights from `extensions.agentic.learning.preference_learning`. Existing defaults and explicit per-call decay rates are preserved.
 - Share the outcome lock, models and deduplication history through `OutcomeListener::Helpers::ListenerState` across runner and client calls.
-- Require `legion-settings >= 1.4.5` to merge nested extension defaults without replacing configured values. Read publication policy from the extension settings and check the original event against the local Apollo visibility policy before writing.
+- Register defaults once under `extensions.agentic.learning` for both hosted and standalone clients. Use the active settings for each operation, including request overlays. The `forecast.input_limit` and `initiative_attempts.input_limit` settings control raw batch sizes independently of shorter retention windows.
+- Read publication settings from the extension and check the original event against the local Apollo visibility policy before writing.
 - The listener accepts task fields as keywords. Replayed attempts retain symbol keys across serialization.
 - Discover Apollo's local writer independently of the full client. A reference-only installation keeps the technical result without publishing a lesson.
 
 ### Fixed
-- Validate and copy explicit preference policies. A caller changing its hash cannot change an existing replay, and invalid updates leave scores and counters untouched.
+- Validate the active preference values before updating scores and counters. One replay uses a consistent set of scoring values even if the host changes settings mid-call.
+- Honor `outcome_listener.enabled` for direct and subscription deliveries. Unreadable model settings leave the delivery unprocessed.
+- Use the native logger for Chrysalis and surface programming errors raised by the engine.
 - Pass original model, publication policy and Apollo I/O exceptions to `handle_exception` so warnings retain their real class and backtrace. Keep task payloads out of added metadata and results.
 - Retain the 0.1.13 terminal task checks, shared listener state and bounded delivery deduplication when running from a local checkout. Mark lessons as technical evidence. Send eligible lessons only to private local Apollo storage and skip publication when the policy cannot be read.
 

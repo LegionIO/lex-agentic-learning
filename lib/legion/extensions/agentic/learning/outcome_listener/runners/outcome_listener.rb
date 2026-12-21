@@ -3,9 +3,7 @@
 require 'legion/json'
 require 'legion/json/helper'
 require 'legion/logging'
-require 'legion/settings'
-require 'legion/settings/helper'
-require 'legion/extensions/agentic/learning/helpers/evidence_settings'
+require 'legion/extensions/agentic/learning/settings'
 require 'legion/extensions/agentic/learning/outcome_listener/helpers/constants'
 require 'legion/extensions/agentic/learning/outcome_listener/helpers/domain_extractor'
 require 'legion/extensions/agentic/learning/outcome_listener/helpers/lesson_builder'
@@ -20,31 +18,47 @@ module Legion
             module OutcomeListener
               extend self
               include Legion::Logging::Helper
-              include Legion::Settings::Helper
               include Legion::JSON::Helper
 
-              # Both the subscription and the standalone client use this gem's settings.
-              def segments(**)
-                %i[agentic learning]
-              end
-
-              # Existing clients pass a task envelope. Runner dispatch supplies its fields as keywords.
-              def process_outcome(payload = {}, **options)
-                payload = payload.merge(options)
+              def process_outcome(**payload)
                 statuses = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::TERMINAL_STATUSES
                 return skip_outcome(:unrecognized_status) unless statuses.include?(payload[:status].to_s)
                 return skip_outcome(:missing_task_context) unless valid_task_context?(payload)
 
-                policy = outcome_policy
+                learning = Legion::Extensions::Agentic::Learning.settings
+                listener = learning[:outcome_listener]
+                raise ArgumentError, 'outcome_listener must be a hash' unless listener.is_a?(Hash)
+                return skip_outcome(:disabled) unless listener[:enabled] == true
+
+                limit, difficulty, completed, failed = listener.values_at(:history_limit, :default_difficulty, :success_confidence, :failure_confidence)
+                validate_delivery!(limit: limit, default_difficulty: difficulty, success_confidence: completed, failure_confidence: failed)
+
                 result = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.outcome_mutex.synchronize do
-                  process_unique_outcome(payload, policy: policy[:outcome_listener])
+                  process_unique_outcome(payload, limit: limit, default_difficulty: difficulty)
                 end
                 # Never hold the shared model lock across an Apollo call.
-                add_lesson(result, payload, policy: policy) if result[:success] && !result[:skipped]
+                return result unless result[:success] && !result[:skipped] && learning[:write_to_apollo] == true
+
+                add_lesson(result, payload, confidence: result[:outcome] ? completed : failed, threshold: learning[:min_lesson_severity])
                 result
+              rescue IOError, SystemCallError => e
+                handle_exception(e, level: :warn, operation: :outcome_lesson_policy)
+                # Without model settings, leave the delivery unprocessed. A publication failure
+                # after model updates must preserve the technical result.
+                result || skip_outcome(:settings_unavailable)
               end
 
               private
+
+              def validate_delivery!(limit:, **fractions)
+                raise ArgumentError, 'outcome_listener.history_limit must be an integer from 1 to 1000' unless limit.is_a?(Integer) && limit.between?(1, 1000)
+
+                fractions.each do |key, value|
+                  next if value.is_a?(Numeric) && value.real? && value.finite? && value.between?(0.0, 1.0)
+
+                  raise ArgumentError, "outcome_listener.#{key} must be a finite fraction"
+                end
+              end
 
               def skip_outcome(reason)
                 { success: false, skipped: true, reason: reason, outcome: nil }
@@ -57,31 +71,23 @@ module Legion
                   function.ascii_only? && function.match?(/\A[A-Za-z_]\w{0,127}[?!]?\z/)
               end
 
-              def outcome_policy
-                Legion::Extensions::Agentic::Learning::Helpers::EvidenceSettings.outcome_listener(configured: settings)
-              rescue IOError, SystemCallError => e
-                handle_exception(e, level: :warn, operation: :outcome_lesson_policy)
-                # Technical execution remains observable when publication policy is unavailable.
-                Legion::Extensions::Agentic::Learning.default_settings.merge(write_to_apollo: false)
-              end
-
-              def process_unique_outcome(payload, policy:)
+              def process_unique_outcome(payload, limit:, default_difficulty:)
                 history = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.processed_outcomes
-                history.shift while history.size > policy[:history_limit]
+                history.shift while history.size > limit
                 message_id = payload[:message_id].to_s
-                return update_models(payload, policy: policy) if message_id.strip.empty?
+                return update_models(payload, default_difficulty: default_difficulty) if message_id.strip.empty?
 
                 source = payload[:source_agent] || payload[:agent_id]
                 key = [source.to_s.dup.freeze, message_id.dup.freeze]
                 return history[key].merge(skipped: true, reason: :duplicate_outcome) if history.key?(key)
 
-                result = update_models(payload, policy: policy)
+                result = update_models(payload, default_difficulty: default_difficulty)
                 history[key] = result.slice(:success, :domain, :outcome, :evidence)
-                history.shift if history.size > policy[:history_limit]
+                history.shift if history.size > limit
                 result
               end
 
-              def update_models(payload, policy:)
+              def update_models(payload, default_difficulty:)
                 runner_class_name = payload[:runner_class].to_s
                 status = payload[:status].to_s
                 domain = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::DomainExtractor.extract(runner_class_name: runner_class_name)
@@ -89,18 +95,16 @@ module Legion
                 updates = {}
                 updates[:meta_learning] = update_meta_learning_model(domain, success)
                 updates[:learning_rate] = update_learning_rate_model(domain, success)
-                updates[:scaffolding] = update_scaffolding_model(domain, success, payload, default_difficulty: policy[:default_difficulty])
+                updates[:scaffolding] = update_scaffolding_model(domain, success, payload, default_difficulty: default_difficulty)
 
                 log.debug "[outcome_listener] domain=#{domain} success=#{success} updates=#{updates.keys}"
                 { success: updates.values.all? { |update| update.is_a?(Hash) && !update.key?(:error) },
                   domain: domain, outcome: success, evidence: :technical_execution, updates: updates }
               end
 
-              def add_lesson(result, payload, policy:)
-                return unless policy[:write_to_apollo] == true
-
-                threshold = policy[:min_lesson_severity]
-                return unless threshold.is_a?(Numeric) && (0.0..1.0).cover?(threshold)
+              def add_lesson(result, payload, confidence:, threshold:)
+                return unless threshold.is_a?(Numeric) && threshold.real? && threshold.finite? && threshold.between?(0.0, 1.0)
+                return if confidence < threshold
 
                 source = (payload[:source_agent] || payload[:agent_id]).to_s
                 return unless source.ascii_only? && source.match?(/\A[A-Za-z0-9][A-Za-z0-9_:.-]{0,127}\z/)
@@ -108,9 +112,8 @@ module Legion
 
                 lesson = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::LessonBuilder.build(
                   runner_class: payload[:runner_class].to_s, function: payload[:function].to_s, domain: result[:domain],
-                  success: result[:outcome], source_agent: source, policy: policy[:outcome_listener]
+                  success: result[:outcome], source_agent: source, confidence: confidence
                 )
-                return if lesson[:confidence] < threshold
 
                 result[:updates][:lesson] = lesson
                 # Standalone GAIA can load only the optional local writer. A
@@ -118,8 +121,6 @@ module Legion
                 return unless defined?(Legion::Apollo::Local) && Legion::Apollo::Local.respond_to?(:ingest)
 
                 write_apollo_lesson(writer: Legion::Apollo::Local, lesson: lesson, source_agent: source)
-              rescue IOError, SystemCallError => e
-                handle_exception(e, level: :warn, operation: :outcome_lesson_policy)
               end
 
               def private_outcome?(payload)

@@ -3,7 +3,7 @@
 require 'digest/sha2'
 require 'legion/json'
 require 'legion/json/helper'
-require 'legion/extensions/agentic/learning/helpers/evidence_settings'
+require 'legion/extensions/agentic/learning/settings'
 
 module Legion
   module Extensions
@@ -23,12 +23,23 @@ module Legion
               # Project authenticated, ordered receipts without retaining an owner or
               # publishing a lesson. Each replay has its own scope and delivery history.
               def self.replay(scope:, history:, agent_id:, identity:, generation:, **)
-                policy = Legion::Extensions::Agentic::Learning::Helpers::EvidenceSettings.initiative_attempts
-                return [] unless history.is_a?(Array) && history.size <= policy[:input_limit]
+                initiative = Legion::Extensions::Agentic::Learning.settings[:initiative_attempts]
+                raise ArgumentError, 'initiative_attempts must be a hash' unless initiative.is_a?(Hash)
+
+                limit, input_limit = initiative.values_at(:report_limit, :input_limit)
+                raise ArgumentError, 'initiative_attempts.report_limit must be a positive integer' unless limit.is_a?(Integer) && limit.positive?
+                raise ArgumentError, 'initiative_attempts.input_limit must be a positive integer' unless input_limit.is_a?(Integer) && input_limit.positive?
+
+                return [] unless history.is_a?(Array) && history.size <= [input_limit, limit].max
 
                 owner = { agent_id: agent_id, identity: identity, generation: generation }
                 return [] unless valid_scope?(scope: scope, owner: owner)
 
+                attempts = link_receipts(history: history, owner: owner, scope: scope)
+                limit_reports(attempts: attempts, limit: limit)
+              end
+
+              def self.link_receipts(history:, owner:, scope:, **)
                 attempts = {}
                 seen = {}
                 history.each_with_index do |event, index|
@@ -51,7 +62,7 @@ module Legion
                     attempt[kind] = event.slice(:id, :success).merge(order: index)
                   end
                 end
-                limit_reports(attempts: attempts.values, limit: policy[:report_limit])
+                attempts.values
               end
 
               # Never trim raw receipts. Self needs prior attempts to prevent duplicate

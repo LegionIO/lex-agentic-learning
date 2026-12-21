@@ -119,11 +119,18 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::
   end
 
   describe 'report retention' do
-    let(:policy) { { report_limit: 1 } }
+    include_context 'isolated learning settings'
 
-    before do
-      allow(Legion::Settings).to receive(:[]).and_call_original
-      allow(Legion::Settings).to receive(:[]).with(:extensions).and_return({ agentic: { learning: { initiative_attempts: policy } } })
+    let(:initiative) { learning[:initiative_attempts] }
+
+    before { initiative[:report_limit] = 1 }
+
+    it 'allows a shorter raw batch separately from retained report count' do
+      initiative[:input_limit] = 3
+      expect(replay(rows: [attempt, check, benefit]).first[:benefit]).to include(success: true)
+      expect(replay(rows: [attempt, check, benefit, check])).to be_empty
+      initiative[:input_limit] = 0
+      expect { replay(rows: [attempt]) }.to raise_error(ArgumentError, /initiative_attempts\.input_limit/)
     end
 
     it 'keeps attempt IDs, checks and the latest judgment per topic and approach' do
@@ -139,7 +146,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::
       expect(result.first).to include(need_id: attempt[:need_id], check: include(success: true))
       expect(result.first).not_to have_key(:benefit)
       expect(result.drop(1).map { |entry| entry[:benefit][:success] }).to eq([false, true, true])
-      policy[:report_limit] = 2
+      initiative[:report_limit] = 2
       expect(replay(rows: rows).first[:benefit]).to include(id: benefit[:id], success: true)
       expect(replay(rows: rows + [benefit]).first[:benefit][:order]).to eq(2)
     end
@@ -157,7 +164,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::
 
     it 'rejects invalid report limits' do
       [0, -1, '129', 2.5, false, nil].each do |value|
-        policy[:report_limit] = value
+        initiative[:report_limit] = value
         expect { replay(rows: []) }.to raise_error(ArgumentError, /initiative_attempts\.report_limit/)
       end
     end

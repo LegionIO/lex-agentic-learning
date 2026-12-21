@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
-require 'legion/extensions/agentic/learning/helpers/preference_settings'
+require 'legion/extensions/agentic/learning/settings'
 require 'legion/extensions/agentic/learning/preference_learning/helpers/constants'
-require 'legion/extensions/agentic/learning/preference_learning/helpers/preference_engine'
+require 'legion/extensions/agentic/learning/preference_learning/helpers/scoring'
 
 module Legion
   module Extensions
@@ -28,12 +28,16 @@ module Legion
                 return abstain(reason: :invalid_scope) unless owner
                 return abstain(reason: :invalid_evidence) unless evidence.is_a?(Array)
 
-                policy = Legion::Extensions::Agentic::Learning::Helpers::PreferenceSettings.current
-                events = active_events(evidence: evidence, task: task, options: offered, owner: owner, window: policy[:strategy_window])
-                ranked = replay(events: events, task: task, options: offered, policy: policy)
+                preferences = Legion::Extensions::Agentic::Learning.settings[:preference_learning].dup.freeze
+                Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Scoring.validate!(values: preferences)
+                events = active_events(evidence: evidence, task: task, options: offered, owner: owner, window: preferences[:strategy_window])
+                ranked = replay(events: events, options: offered, neutral: preferences[:default_preference], rate: preferences[:decision_decay],
+                                boost: preferences[:win_boost], penalty: preferences[:loss_penalty],
+                                bounds: preferences[:preference_floor]..preferences[:preference_ceiling])
                 return abstain(reason: :no_evidence, ranked: ranked) if events.empty?
 
-                decision(events: events, ranked: ranked, policy: policy)
+                decision(events: events, ranked: ranked, neutral: preferences[:default_preference], ceiling: preferences[:preference_ceiling],
+                         min_wins: preferences[:min_wins], min_margin: preferences[:min_margin])
               end
 
               def self.label(value:, **)
@@ -117,38 +121,43 @@ module Legion
                 end
               end
 
-              def self.replay(events:, task:, options:, policy:, **)
-                engine = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::PreferenceEngine.new(policy: policy)
-                ids = options.to_h { |name| [name, engine.register_option(label: name, domain: task).fetch(:id)] }
-                events.each_value do |winner, loser|
-                  engine.decay_all(rate: policy[:decision_decay])
-                  if winner && loser
-                    engine.record_comparison(winner_id: ids.fetch(winner), loser_id: ids.fetch(loser))
-                  else
-                    engine.record_feedback(option_id: ids.fetch(winner || loser), outcome: winner ? :accepted : :rejected)
+              def self.replay(events:, options:, neutral:, rate:, boost:, penalty:, bounds:, **)
+                scoring = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Scoring
+                ranked = options.map do |name|
+                  score = neutral
+                  wins = losses = 0
+                  ids = []
+                  events.each do |id, (winner, loser)|
+                    score = scoring.decay(score: score, neutral: neutral, rate: rate, bounds: bounds)
+                    next unless name == winner || name == loser
+
+                    ids << id
+                    if name == winner
+                      wins += 1
+                      score = scoring.adjust(score: score, change: boost, bounds: bounds)
+                    else
+                      losses += 1
+                      score = scoring.adjust(score: score, change: -penalty, bounds: bounds)
+                    end
                   end
-                end
-                ranked = engine.preferences_by_domain(domain: task).map do |option|
-                  name = option.fetch(:label)
-                  { action: name, score: option[:preference_score].round(6), wins: option[:wins], losses: option[:losses],
-                    evidence_ids: events.filter_map { |id, pair| id if pair.include?(name) } }
+                  { action: name, score: score.round(6), wins: wins, losses: losses, evidence_ids: ids }
                 end
                 ranked.sort_by { |row| [-row[:score], row[:action]] }
               end
 
-              def self.decision(events:, ranked:, policy:, **)
+              def self.decision(events:, ranked:, neutral:, ceiling:, min_wins:, min_margin:, **)
                 best, alternative = ranked
                 action = best.fetch(:action)
                 # A direct rejection invalidates earlier support for that action.
                 recent = events.values.reverse.take_while { |winner, loser| winner || loser != action }
                 wins = recent.count { |winner, _| winner == action }
-                return abstain(reason: :insufficient_support, ranked: ranked, events: events) if wins < policy[:min_wins]
+                return abstain(reason: :insufficient_support, ranked: ranked, events: events) if wins < min_wins
 
-                baseline = [policy[:default_preference], alternative&.fetch(:score).to_f].max
+                baseline = [neutral, alternative&.fetch(:score).to_f].max
                 margin = (best[:score] - baseline).round(6)
-                return abstain(reason: :uncertain, ranked: ranked, events: events) if margin < policy[:min_margin]
+                return abstain(reason: :uncertain, ranked: ranked, events: events) if margin < min_margin
 
-                confidence = margin.fdiv(policy[:preference_ceiling] - policy[:default_preference]).clamp(0.0, 1.0)
+                confidence = margin.fdiv(ceiling - neutral).clamp(0.0, 1.0)
                 { status: :chosen, choice: action, reason: :human_preference, confidence: confidence.round(6),
                   ranked: ranked, evidence_ids: events.keys }
               end

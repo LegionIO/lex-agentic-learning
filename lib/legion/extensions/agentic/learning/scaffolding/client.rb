@@ -18,7 +18,7 @@ module Legion
             attr_reader :engine
 
             def initialize(engine: nil, **)
-              @engine = engine || Helpers::ScaffoldingEngine.new
+              @engine = engine || Legion::Extensions::Agentic::Learning::Scaffolding::Helpers::ScaffoldingEngine.new
             end
           end
         end

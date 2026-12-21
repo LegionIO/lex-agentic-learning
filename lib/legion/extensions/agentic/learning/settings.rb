@@ -1,16 +1,23 @@
 # frozen_string_literal: true
 
+require 'legion/settings'
+
 module Legion
   module Extensions
     module Agentic
       module Learning
+        # GAIA runner hosts and nested clients share the extension's namespace.
+        extend Legion::Settings::Helper
+
         def self.default_settings(**)
           {
             write_to_apollo:     true,
             min_lesson_severity: 0.3,
-            forecast:            { max_episodes: 256, min_support: 3 },
-            initiative_attempts: { report_limit: 128 },
-            outcome_listener:    { history_limit: 1000, default_difficulty: 0.5, success_confidence: 0.7, failure_confidence: 0.5 },
+            forecast:            { max_episodes: 256, min_support: 3, input_limit: 256 },
+            initiative_attempts: { report_limit: 128, input_limit: 128 },
+            outcome_listener:    {
+              enabled: true, history_limit: 1000, default_difficulty: 0.5, success_confidence: 0.7, failure_confidence: 0.5
+            },
             preference_learning: {
               decay_rate: 0.01, decision_decay: 0.25,
               strategy_window: 32, min_wins: 2, min_margin: 0.08,
@@ -23,3 +30,6 @@ module Legion
     end
   end
 end
+
+# Standalone clients can run before LegionIO discovers this extension.
+Legion::Settings.get.load_module_settings(extensions: { agentic: { learning: Legion::Extensions::Agentic::Learning.default_settings } })

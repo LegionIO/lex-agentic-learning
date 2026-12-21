@@ -28,6 +28,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Runners::Forecast do
     it 'returns the same prediction through the standalone Habit client and a hosted receiver' do
       client = Legion::Extensions::Agentic::Learning::Habit::Client.new
       expect(client.forecast_follow_up(task: task, episodes: repeated)).to eq(predict(history: repeated))
+      expect(described_class.forecast_follow_up(task: task, episodes: repeated, trace_id: 'test')).to eq(predict(history: repeated))
     end
 
     it 'requires three independent observations and reports only supporting receipt IDs' do
@@ -125,6 +126,14 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Runners::Forecast do
       expect(predict(history: rows)).to include(success: false, reason: :invalid_history)
     end
 
+    it 'limits the raw batch independently of retained evidence before counting duplicates' do
+      rows = repeated + [repeated.first]
+      Legion::Settings.with_overlay(extensions: { agentic: { learning: { forecast: { max_episodes: 3, input_limit: 4 } } } }) do
+        expect(predict(history: rows)).to include(success: true, support: 3)
+        expect(predict(history: rows + [repeated.last])).to include(success: false, reason: :invalid_history)
+      end
+    end
+
     it 'checks the raw size before scanning for independent episodes' do
       expect(Legion::Extensions::Agentic::Learning::Habit::Helpers::ForecastHistory).not_to receive(:independent_episodes)
       Legion::Settings.with_overlay(extensions: { agentic: { learning: { forecast: { max_episodes: 300 } } } }) do
@@ -150,40 +159,38 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Runners::Forecast do
     end
   end
 
-  describe 'forecast policy' do
-    let(:policy) { {} }
+  describe 'forecast settings' do
+    include_context 'isolated learning settings'
 
-    before do
-      allow(Legion::Settings).to receive(:[]).and_call_original
-      allow(Legion::Settings).to receive(:[]).with(:extensions).and_return({ agentic: { learning: { forecast: policy } } })
-    end
+    let(:forecast) { learning[:forecast] }
 
     it 'uses only recent independent episodes after filtering replay and unrelated tasks' do
       rows = (1..4).map { |n| episode(number: n, predicted: n == 1 ? 'examples' : 'sources') }
       rows << rows.first << episode(number: 5, task: 'debugging')
       expect(predict(history: rows)).to include(evaluated: 4, correct: 3, support: 4)
-      policy[:max_episodes] = 3
+      forecast[:max_episodes] = 3
       expect(predict(history: rows)).to include(evaluated: 3, correct: 3, evidence_ids: %w[event:2 event:3 event:4])
-      expect(policy).to eq(max_episodes: 3)
+      expect(forecast).to eq(max_episodes: 3, min_support: 3, input_limit: 256)
       expect(predict(history: rows)).to eq(Legion::Extensions::Agentic::Learning::Habit::Client.new.forecast_follow_up(task: task, episodes: rows))
     end
 
     it 'honors support separately from habit maturity without expanding the GAIA receipt' do
-      policy[:min_support] = 5
+      forecast[:min_support] = 5
       expect(predict(history: repeated)).to include(status: :abstained, reason: :insufficient_history)
       history = (1..6).map { |n| episode(number: n) }
       expect(predict(history: history)).to include(support: 6, opportunities: 6, evidence_ids: %w[event:3 event:4 event:5 event:6])
-      policy.replace(min_support: 2, max_episodes: 2)
+      forecast.merge!(min_support: 2, max_episodes: 2)
       expect(predict(history: repeated)).to include(status: :predicted, support: 2, evidence_ids: %w[event:2 event:3])
       expect(predict(history: repeated + [episode(number: 4, follow_up: 'examples')])).to include(status: :abstained, reason: :uncertain)
     end
 
     it 'rejects invalid or unreachable thresholds and bounds raw input even with a smaller working window' do
-      [{ min_support: 1 }, { max_episodes: 1 }, { max_episodes: 2 }, { max_episodes: '4' }, { min_support: 2.0 }, { max_episodes: nil }].each do |invalid|
-        policy.replace(invalid)
+      [{ min_support: 1 }, { max_episodes: 1 }, { max_episodes: 2 }, { max_episodes: '4' }, { min_support: 2.0 }, { input_limit: 0 },
+       { max_episodes: nil }].each do |invalid|
+        forecast.replace(Legion::Extensions::Agentic::Learning.default_settings[:forecast].merge(invalid))
         expect { predict(history: repeated) }.to raise_error(ArgumentError, /forecast\./)
       end
-      policy.replace(max_episodes: 3)
+      forecast[:max_episodes] = 3
       expect(predict(history: Array.new(257, repeated.first))).to include(success: false, reason: :invalid_history)
     end
   end

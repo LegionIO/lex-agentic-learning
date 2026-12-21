@@ -3,6 +3,8 @@
 require 'legion/extensions/agentic/learning/outcome_listener/client'
 
 RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::OutcomeListener do
+  include_context 'isolated learning settings'
+
   let(:client) { Legion::Extensions::Agentic::Learning::OutcomeListener::Client.new }
 
   before { Legion::Extensions::Agentic::Learning::OutcomeListener::Client.reset! }
@@ -26,6 +28,12 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
   end
 
   describe '#process_outcome' do
+    it 'exposes only the keyword-dispatched operation on the runner, with no settings or routing helpers' do
+      expect(described_class.public_instance_methods(false)).to eq([:process_outcome])
+      expect(described_class.instance_method(:process_outcome).parameters).to eq([%i[keyrest payload]])
+      expect(described_class.process_outcome(**completed_payload, request_id: 'test')).to include(success: true)
+    end
+
     it 'returns success hash for completed task' do
       result = client.process_outcome(**completed_payload)
       expect(result[:success]).to be true
@@ -291,7 +299,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
     end
 
     it 'bounds the replay index and keeps no lesson or task payload in it' do
-      allow(client).to receive(:settings).and_return({ outcome_listener: { history_limit: 2 } })
+      learning[:outcome_listener][:history_limit] = 2
       3.times { |id| client.process_outcome(**completed_payload, message_id: id, raw: 'sensitive') }
       expect(Legion::Extensions::Agentic::Learning::OutcomeListener::Client.processed_outcomes.size).to eq(2)
       expect(Legion::Extensions::Agentic::Learning::OutcomeListener::Client.processed_outcomes.values.flat_map(&:keys)).not_to include(:updates)
@@ -300,31 +308,48 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
   end
 
   describe 'listener settings' do
-    let(:policy) { {} }
+    let(:listener) { learning[:outcome_listener] }
     let(:owner) { Legion::Extensions::Agentic::Learning::OutcomeListener::Client }
 
-    before do
-      allow(Legion::Settings).to receive(:[]).and_call_original
-      allow(Legion::Settings).to receive(:[]).with(:extensions).and_return({ agentic: { learning: { outcome_listener: policy } } })
+    it 'skips disabled deliveries before model updates even when a payload tries to enable the listener' do
+      listener[:enabled] = false
+      input = completed_payload.merge(message_id: 'same', enabled: true, write_to_apollo: true)
+      expect(client.process_outcome(**input)).to include(success: false, skipped: true, reason: :disabled)
+      expect(described_class.process_outcome(**input)).to include(success: false, skipped: true, reason: :disabled)
+      expect(owner.processed_outcomes).to be_empty
+      expect(owner.meta_client.meta_learning_stats[:episode_count]).to eq(0)
+      listener[:enabled] = true
+      expect(described_class.process_outcome(**input)).to include(success: true, outcome: true)
+    end
+
+    it 'reads a single set of model parameters for the duration of a delivery' do
+      hide_const('Legion::Apollo')
+      allow(owner.meta_client).to receive(:record_learning_episode).and_wrap_original do |method, **args|
+        listener[:success_confidence] = 0.45
+        method.call(**args)
+      end
+      expect(client.process_outcome(**completed_payload).dig(:updates, :lesson, :confidence)).to eq(0.7)
+      expect(client.process_outcome(**completed_payload).dig(:updates, :lesson, :confidence)).to eq(0.45)
+      expect(listener).not_to be_frozen
     end
 
     it 'shrinks the shared history immediately and still identifies recent duplicates' do
       4.times { |id| client.process_outcome(**completed_payload, message_id: id) }
-      policy[:history_limit] = 2
+      listener[:history_limit] = 2
       expect(described_class.process_outcome(**completed_payload, message_id: 3)).to include(skipped: true, reason: :duplicate_outcome)
       expect(owner.processed_outcomes.keys.map(&:last)).to eq(%w[2 3])
       expect(client.process_outcome(**completed_payload, message_id: 1)[:skipped]).to be_nil
       expect(owner.processed_outcomes.keys.map(&:last)).to eq(%w[3 1])
-      expect(policy).to eq(history_limit: 2)
+      expect(listener).to eq(Legion::Extensions::Agentic::Learning.default_settings[:outcome_listener].merge(history_limit: 2))
     end
 
     it 'reads current defaults per delivery and gives an explicit zero difficulty precedence' do
       scaffold = owner.scaffolding_client
       scaffold.create_scaffold(skill_name: 'http_requests', domain: 'http')
       allow(scaffold).to receive(:attempt_scaffolded_task).and_call_original
-      policy[:default_difficulty] = 0.75
+      listener[:default_difficulty] = 0.75
       client.process_outcome(**completed_payload)
-      policy[:default_difficulty] = 0.25
+      listener[:default_difficulty] = 0.25
       described_class.process_outcome(**completed_payload)
       client.process_outcome(**completed_payload, complexity: 0)
       [0.75, 0.25, 0.0].each do |expected|
@@ -335,7 +360,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
     it 'rejects an invalid model policy before mutating a model or the shared delivery index' do
       [{ history_limit: 0 }, { history_limit: 1001 }, { history_limit: '2' }, { default_difficulty: -0.1 },
        { success_confidence: nil }, { failure_confidence: Float::INFINITY }, { default_difficulty: Float::NAN }].each do |invalid|
-        policy.replace(invalid)
+        listener.replace(Legion::Extensions::Agentic::Learning.default_settings[:outcome_listener].merge(invalid))
         expect { client.process_outcome(**completed_payload, message_id: 'same') }.to raise_error(ArgumentError, /outcome_listener\./)
       end
       expect(owner.processed_outcomes).to be_empty
@@ -344,25 +369,22 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
 
     it 'applies the current confidence settings before the lesson publication threshold' do
       hide_const('Legion::Apollo')
-      policy.merge!(success_confidence: 0.9, failure_confidence: 0.2)
+      listener.merge!(success_confidence: 0.9, failure_confidence: 0.2)
       expect(client.process_outcome(**completed_payload).dig(:updates, :lesson, :confidence)).to eq(0.9)
       expect(client.process_outcome(**failed_payload)[:updates]).not_to have_key(:lesson)
-      policy[:failure_confidence] = 0.4
+      listener[:failure_confidence] = 0.4
       expect(described_class.process_outcome(**failed_payload).dig(:updates, :lesson, :confidence)).to eq(0.4)
     end
   end
 
   describe '#write_apollo_lesson' do
     let(:local_store) { Module.new }
-    let(:policy) { Legion::Extensions::Agentic::Learning.default_settings }
 
     before do
       stub_const('Legion::Apollo', Module.new)
       stub_const('Legion::Apollo::Helpers::GaiaState', Module.new)
       allow(Legion::Apollo::Helpers::GaiaState).to receive(:restricted?).and_return(false)
       stub_const('Legion::Apollo::Local', local_store)
-      allow(Legion::Settings).to receive(:[]).and_call_original
-      allow(Legion::Settings).to receive(:[]).with(:extensions).and_return({ agentic: { learning: policy } })
     end
 
     it 'writes one private lesson with only the local writer loaded and no Apollo facade' do
@@ -402,16 +424,28 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
 
     it 'applies explicit opt-outs and the configured threshold in the gem settings' do
       expect(local_store).not_to receive(:ingest)
-      policy[:write_to_apollo] = false
+      learning[:write_to_apollo] = false
       expect(client.process_outcome(**completed_payload)[:updates]).not_to have_key(:lesson)
-      policy[:write_to_apollo] = true
-      policy[:min_lesson_severity] = 1.0
+      learning[:write_to_apollo] = true
+      learning[:min_lesson_severity] = 1.0
       expect(described_class.process_outcome(**completed_payload)[:updates]).not_to have_key(:lesson)
     end
 
-    it 'reports the original policy failure and skips publication when settings cannot be read' do
+    it 'refuses a delivery without model settings and never fills in fallback values' do
+      failure = IOError.new('model settings unavailable')
+      allow(Legion::Extensions::Agentic::Learning).to receive(:settings).and_raise(failure)
+      expect(client).to receive(:handle_exception).with(equal(failure), level: :warn, operation: :outcome_lesson_policy)
+      expect(local_store).not_to receive(:ingest)
+      result = client.process_outcome(**completed_payload, message_id: 'm1')
+      expect(result).to include(success: false, skipped: true, reason: :settings_unavailable)
+      expect(Legion::Extensions::Agentic::Learning::OutcomeListener::Client.processed_outcomes).to be_empty
+      expect(Legion::Extensions::Agentic::Learning::OutcomeListener::Client.meta_client.meta_learning_stats[:episode_count]).to eq(0)
+    end
+
+    it 'reports the original policy failure and skips publication when publication settings cannot be read' do
       failure = IOError.new('policy unavailable')
-      allow(client).to receive(:settings).and_raise(failure)
+      allow(learning).to receive(:[]).and_call_original
+      allow(learning).to receive(:[]).with(:write_to_apollo).and_raise(failure)
       expect(client).to receive(:handle_exception).with(equal(failure), level: :warn, operation: :outcome_lesson_policy)
       expect(local_store).not_to receive(:ingest)
 
@@ -423,16 +457,15 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
 
     it 'fails closed when the minimum publication threshold cannot be read' do
       failure = Errno::EACCES.new('threshold unavailable')
-      allow(Legion::Settings::DeepMerge).to receive(:merge_defaults).and_return(policy)
-      allow(policy).to receive(:[]).and_call_original
-      allow(policy).to receive(:[]).with(:min_lesson_severity).and_raise(failure)
+      allow(learning).to receive(:[]).and_call_original
+      allow(learning).to receive(:[]).with(:min_lesson_severity).and_raise(failure)
       expect(local_store).not_to receive(:ingest)
       expect(client).to receive(:handle_exception).with(equal(failure), level: :warn, operation: :outcome_lesson_policy)
       expect(client.process_outcome(**completed_payload)).to include(success: true, outcome: true)
     end
 
     it 'never replaces an explicitly invalid threshold with the default' do
-      policy[:min_lesson_severity] = nil
+      learning[:min_lesson_severity] = nil
       expect(local_store).not_to receive(:ingest)
       expect(client.process_outcome(**completed_payload)).to include(success: true, outcome: true)
     end

@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'legion/extensions/agentic/learning/settings'
-require 'legion/extensions/agentic/learning/preference_learning/helpers/constants'
 require 'legion/extensions/agentic/learning/preference_learning/helpers/scoring'
 
 module Legion
@@ -20,16 +19,15 @@ module Legion
                 task = label(value: task)
                 return abstain(reason: :invalid_task) unless task
 
-                offered = options.map { |item| label(value: item) }.uniq if options.is_a?(Array)
-                max_options = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Constants::MAX_OPTIONS
-                return abstain(reason: :invalid_options) unless offered && !offered.include?(nil) && offered.size.between?(1, max_options)
+                preferences = Legion::Extensions::Agentic::Learning.settings[:preference_learning].dup.freeze
+                Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Scoring.validate!(values: preferences)
+                offered = option_labels(options: options, limit: preferences[:max_options])
+                return abstain(reason: :invalid_options) if offered.empty?
 
                 owner = scope(agent_id: agent_id, identity: identity)
                 return abstain(reason: :invalid_scope) unless owner
                 return abstain(reason: :invalid_evidence) unless evidence.is_a?(Array)
 
-                preferences = Legion::Extensions::Agentic::Learning.settings[:preference_learning].dup.freeze
-                Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Scoring.validate!(values: preferences)
                 events = active_events(evidence: evidence, task: task, options: offered, owner: owner, window: preferences[:strategy_window])
                 ranked = replay(events: events, options: offered, neutral: preferences[:default_preference], rate: preferences[:decision_decay],
                                 boost: preferences[:win_boost], penalty: preferences[:loss_penalty],
@@ -38,6 +36,20 @@ module Legion
 
                 decision(events: events, ranked: ranked, neutral: preferences[:default_preference], ceiling: preferences[:preference_ceiling],
                          min_wins: preferences[:min_wins], min_margin: preferences[:min_margin])
+              end
+
+              def self.option_labels(options:, limit:, **)
+                return [] unless options.is_a?(Array)
+
+                unique = {}
+                options.each do |item|
+                  name = label(value: item)
+                  return [] unless name
+
+                  unique[name] = true
+                  return [] if unique.size > limit
+                end
+                unique.keys
               end
 
               def self.label(value:, **)

@@ -1,5 +1,9 @@
 # frozen_string_literal: true
 
+require 'legion/logging'
+require 'legion/extensions/agentic/learning/settings'
+require 'legion/extensions/agentic/learning/preference_learning/helpers/preference_engine'
+
 module Legion
   module Extensions
     module Agentic
@@ -7,8 +11,8 @@ module Legion
         module PreferenceLearning
           module Runners
             module PreferenceLearning
-              include Legion::Extensions::Helpers::Lex if Legion::Extensions.const_defined?(:Helpers, false) &&
-                                                          Legion::Extensions::Helpers.const_defined?(:Lex, false)
+              extend self
+              include Legion::Logging::Helper
 
               def register_preference_option(label:, domain: :general, **)
                 result = preference_engine.register_option(label: label, domain: domain)
@@ -40,7 +44,7 @@ module Legion
                 result
               end
 
-              def top_preferences_report(domain: nil, limit: 5, **)
+              def top_preferences_report(domain: nil, limit: Legion::Extensions::Agentic::Learning.settings[:preference_learning][:report_limit], **)
                 options = preference_engine.top_preferences(domain: domain, limit: limit)
                 log.debug "[preference_learning] top #{limit} preferences domain=#{domain.inspect} count=#{options.size}"
                 { domain: domain, limit: limit, options: options }
@@ -48,7 +52,7 @@ module Legion
 
               def preference_stability_report(**)
                 stability = preference_engine.preference_stability
-                label     = stability < 0.1 ? :stable : :variable
+                label = preference_engine_stability_label(stability: stability)
                 log.debug "[preference_learning] stability=#{stability.round(4)} label=#{label}"
                 { stability: stability, label: label }
               end
@@ -62,18 +66,22 @@ module Legion
               def preference_learning_stats(**)
                 engine_hash = preference_engine.to_h
                 log.debug "[preference_learning] stats: total_options=#{engine_hash[:total_options]} comparisons=#{engine_hash[:comparisons]}"
-                engine_hash.merge(stability_label: preference_engine_stability_label)
+                engine_hash.merge(stability_label: preference_engine_stability_label(stability: engine_hash[:stability]))
               end
 
               private
 
               def preference_engine
-                @preference_engine ||= Helpers::PreferenceEngine.new
+                @preference_engine ||= Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::PreferenceEngine.new
               end
 
-              def preference_engine_stability_label
-                stability = preference_engine.preference_stability
-                stability < 0.1 ? :stable : :variable
+              def preference_engine_stability_label(stability:)
+                threshold = Legion::Extensions::Agentic::Learning.settings[:preference_learning][:stability_threshold]
+                unless Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Scoring.fraction?(value: threshold)
+                  raise ArgumentError, 'preference_learning.stability_threshold must be a finite fraction'
+                end
+
+                stability < threshold ? :stable : :variable
               end
             end
           end

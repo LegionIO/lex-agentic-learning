@@ -7,17 +7,7 @@ module Legion
         module PreferenceLearning
           module Helpers
             module Constants
-              PREFERENCE_LABELS = {
-                (0.8..)     => :strongly_preferred,
-                (0.6...0.8) => :preferred,
-                (0.4...0.6) => :neutral,
-                (0.2...0.4) => :disliked,
-                (..0.2)     => :strongly_disliked
-              }.freeze
-
-              MAX_OPTIONS     = 200
-              MAX_COMPARISONS = 1000
-              MAX_HISTORY     = 500
+              PREFERENCE_LABELS = %i[strongly_disliked disliked neutral preferred strongly_preferred].freeze
             end
           end
         end

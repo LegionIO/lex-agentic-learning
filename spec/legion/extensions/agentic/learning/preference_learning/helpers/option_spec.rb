@@ -79,6 +79,34 @@ RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning::Helper
   end
 
   describe '#preference_label' do
+    it 'classifies the original five score levels and includes the lower boundary of each label' do
+      { 0.1 => :strongly_disliked, 0.2 => :disliked, 0.3 => :disliked, 0.4 => :neutral, 0.5 => :neutral,
+        0.6 => :preferred, 0.7 => :preferred, 0.8 => :strongly_preferred, 0.9 => :strongly_preferred }.each do |score, label|
+        option.preference_score = score
+        expect(option.preference_label).to eq(label)
+      end
+    end
+
+    it 'applies a partial label threshold change to an existing score without changing the score itself' do
+      option.preference_score = 0.7
+      changes = { label_thresholds: { preferred: 0.75 } }
+      Legion::Settings.with_overlay(extensions: { agentic: { learning: { preference_learning: changes } } }) do
+        expect(option.to_h).to include(preference_label: :neutral, preference_score: 0.7)
+      end
+      expect(option.to_h).to include(preference_label: :preferred, preference_score: 0.7)
+    end
+
+    it 'rejects missing, unordered or nonfinite thresholds before a score changes' do
+      before = option.to_h
+      [nil, { disliked: false }, { neutral: 0.6 }, { preferred: 0.5 }, { strongly_preferred: Float::NAN }].each do |thresholds|
+        changes = { label_thresholds: thresholds }
+        Legion::Settings.with_overlay(extensions: { agentic: { learning: { preference_learning: changes } } }) do
+          expect { option.win! }.to raise_error(ArgumentError, /label_thresholds/)
+        end
+      end
+      expect(option.to_h).to eq(before)
+    end
+
     it 'returns :neutral for default score' do
       expect(option.preference_label).to eq(:neutral)
     end

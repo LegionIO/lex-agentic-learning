@@ -44,6 +44,15 @@ RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning::Runner
   end
 
   describe '#top_preferences_report' do
+    it 'forwards current extension limits and honors an explicit zero on a nested client' do
+      client.record_preference_comparison(winner_id: opt_a_id, loser_id: opt_b_id)
+      Legion::Settings.with_overlay(extensions: { agentic: { learning: { preference_learning: { report_limit: 1 } } } }) do
+        expect(client.top_preferences_report).to include(limit: 1, options: contain_exactly(include(id: opt_a_id)))
+        expect(client.top_preferences_report(limit: 0)).to include(limit: 0, options: [])
+      end
+      expect(client.top_preferences_report).to include(limit: 5, options: have_attributes(size: 2))
+    end
+
     it 'returns domain, limit, and options array' do
       opt_a_id
       opt_b_id
@@ -55,6 +64,22 @@ RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning::Runner
   end
 
   describe '#preference_stability_report' do
+    it 'uses the active threshold for both reports, including zero' do
+      expect(client.preference_stability_report[:label]).to eq(:stable)
+      Legion::Settings.with_overlay(extensions: { agentic: { learning: { preference_learning: { stability_threshold: 0 } } } }) do
+        expect(client.preference_stability_report[:label]).to eq(:variable)
+        expect(client.preference_learning_stats[:stability_label]).to eq(:variable)
+      end
+      expect(client.preference_learning_stats[:stability_label]).to eq(:stable)
+    end
+
+    it 'rejects nonnumeric thresholds consistently' do
+      Legion::Settings.with_overlay(extensions: { agentic: { learning: { preference_learning: { stability_threshold: false } } } }) do
+        expect { client.preference_stability_report }.to raise_error(ArgumentError, /stability_threshold/)
+        expect { client.preference_learning_stats }.to raise_error(ArgumentError, /stability_threshold/)
+      end
+    end
+
     it 'returns stability float and label' do
       opt_a_id
       opt_b_id

@@ -45,6 +45,25 @@ RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning::Helper
     end
 
     context 'with configured strategy thresholds' do
+      it 'applies the same capacity to distinct offered labels, including a zero limit' do
+        votes = [rated(id: 'a'), rated(id: 'b')]
+        preferences[:max_options] = 1
+        expect(choose(events: votes, options: [:rollback, 'rollback'])).to include(choice: 'rollback')
+        expect(choose(events: votes, options: %i[rollback verification], max_options: 2)).to include(reason: :invalid_options)
+        preferences[:max_options] = 0
+        expect(choose(events: votes, options: [:rollback])).to include(reason: :invalid_options)
+        preferences[:max_options] = -1
+        expect { choose(events: votes) }.to raise_error(ArgumentError, /max_options/)
+      end
+
+      it 'accepts a larger set only when configured and still orders each unique action once' do
+        actions = Array.new(201) { |index| "action_#{index}" }
+        expect(choose(events: [], options: actions)).to include(reason: :invalid_options)
+        preferences[:max_options] = 201
+        result = choose(events: [], options: actions + actions)
+        expect(result[:ranked].map { |item| item[:action] }).to eq(actions.sort)
+      end
+
       it 'keeps only recent eligible receipts and blocks replays even after eviction' do
         preferences[:strategy_window] = 3
         earlier = rated(id: 'old', action: 'compatibility')

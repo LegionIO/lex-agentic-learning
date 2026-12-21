@@ -13,16 +13,18 @@ module Legion
           {
             write_to_apollo:     true,
             min_lesson_severity: 0.3,
-            forecast:            { max_episodes: 256, min_support: 3, input_limit: 256 },
+            forecast:            { max_episodes: 256, min_support: 3, input_limit: 256, max_misses: 1, min_consecutive: 2 },
             initiative_attempts: { report_limit: 128, input_limit: 128 },
             outcome_listener:    {
               enabled: true, history_limit: 1000, default_difficulty: 0.5, success_confidence: 0.7, failure_confidence: 0.5
             },
             preference_learning: {
-              decay_rate: 0.01, decision_decay: 0.25,
+              max_options: 200, report_limit: 5, comparison_limit: 10, stability_threshold: 0.1,
+              decay_interval: 300, decay_rate: 0.01, decision_decay: 0.25,
               strategy_window: 32, min_wins: 2, min_margin: 0.08,
               default_preference: 0.5, preference_floor: 0.0, preference_ceiling: 1.0,
-              win_boost: 0.08, loss_penalty: 0.06
+              win_boost: 0.08, loss_penalty: 0.06,
+              label_thresholds: { disliked: 0.2, neutral: 0.4, preferred: 0.6, strongly_preferred: 0.8 }
             }
           }
         end

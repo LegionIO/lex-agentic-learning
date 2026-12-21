@@ -13,6 +13,8 @@
 - `Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::PreferenceEngine#record_feedback` scores a single accepted or rejected action.
 
 ### Changed
+- Apply `preference_learning.max_options` to both live registration and distinct replay choices. Read report limits, stability and label thresholds, and the decay interval from the same extension settings. Lower capacity leaves existing options intact.
+- Support `forecast.max_misses` and `forecast.min_consecutive` to adjust disagreement tolerance and recent corroboration. Keep the four-ID receipt format required by GAIA and Inference.
 - Configure independent forecast history, minimum support and initiative report retention under `extensions.agentic.learning`. Larger windows admit larger batches. Smaller windows preserve the default input budgets so duplicate filtering and receipt matching happen before selection. A forecast still cites at most four IDs.
 - Configure the delivery history, scaffold difficulty and lesson confidence under `outcome_listener`. Each delivery validates its settings before updating models.
 - Configure strategy replay with `strategy_window`, `min_wins` and `min_margin` under `extensions.agentic.learning.preference_learning`. The stateless helper defaults to 32 decisions, two wins and a 0.08 margin.

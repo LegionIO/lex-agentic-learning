@@ -17,9 +17,9 @@ module Legion
               end
 
               def register_option(label:, domain: :general, **)
-                if @options.size >= Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Constants::MAX_OPTIONS
-                  return { error: 'max options reached' }
-                end
+                preferences = Legion::Extensions::Agentic::Learning.settings[:preference_learning]
+                Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Scoring.validate!(values: preferences)
+                return { error: 'max options reached' } if @options.size >= preferences[:max_options]
 
                 option = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Option.new(label: label, domain: domain)
                 attributes = option.to_h
@@ -81,12 +81,14 @@ module Legion
                 }
               end
 
-              def top_preferences(domain: nil, limit: 5, **)
-                filtered(domain).sort_by { |o| -o.preference_score }.first(limit).map(&:to_h)
+              def top_preferences(domain: nil, limit: Legion::Extensions::Agentic::Learning.settings[:preference_learning][:report_limit], **)
+                Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Scoring.validate_count!(name: :report_limit, value: limit)
+                filtered(domain).sort_by { |o| -o.preference_score }.first([limit, @options.size].min).map(&:to_h)
               end
 
-              def bottom_preferences(domain: nil, limit: 5, **)
-                filtered(domain).sort_by(&:preference_score).first(limit).map(&:to_h)
+              def bottom_preferences(domain: nil, limit: Legion::Extensions::Agentic::Learning.settings[:preference_learning][:report_limit], **)
+                Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Scoring.validate_count!(name: :report_limit, value: limit)
+                filtered(domain).sort_by(&:preference_score).first([limit, @options.size].min).map(&:to_h)
               end
 
               def preferences_by_domain(domain:, **)
@@ -102,8 +104,9 @@ module Legion
                 Math.sqrt(variance)
               end
 
-              def most_compared(limit: 10, **)
-                @options.values.sort_by { |option| -option.times_seen }.first(limit).map(&:to_h)
+              def most_compared(limit: Legion::Extensions::Agentic::Learning.settings[:preference_learning][:comparison_limit], **)
+                Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Scoring.validate_count!(name: :comparison_limit, value: limit)
+                @options.values.sort_by { |option| -option.times_seen }.first([limit, @options.size].min).map(&:to_h)
               end
 
               def decay_all(**overrides)

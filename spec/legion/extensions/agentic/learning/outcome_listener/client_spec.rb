@@ -10,6 +10,14 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client do
     expect(client).to respond_to(:process_outcome)
   end
 
+  it 'accepts task keywords with extra context and lets them override an existing positional envelope' do
+    client = described_class.new
+    payload = { runner_class: 'Legion::Extensions::Http::Runners::Get', function: 'fetch', status: 'task.completed' }.freeze
+    expect(client.process_outcome(**payload, trace_id: 'one')).to include(success: true, outcome: true)
+    expect(client.process_outcome(payload, status: 'task.failed', trace_id: 'two')).to include(success: true, outcome: false)
+    expect(payload[:status]).to eq('task.completed')
+  end
+
   it 'shares the helper lock and delivery history with direct runner dispatch across resets' do
     state = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState
     runner = Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::OutcomeListener

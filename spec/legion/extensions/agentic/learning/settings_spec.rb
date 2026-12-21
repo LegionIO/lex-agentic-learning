@@ -8,7 +8,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning, '.settings' do
   it 'installs the extension defaults under the canonical nested path before discovery' do
     expect(described_class.settings).to equal(Legion::Settings[:extensions][:agentic][:learning])
     expect(Legion::Settings.get.merged_modules[:extensions][:agentic][:learning]).to eq(described_class.default_settings)
-    expect(described_class.settings[:forecast]).to eq(max_episodes: 256, min_support: 3, input_limit: 256)
+    expect(described_class.settings[:forecast]).to eq(max_episodes: 256, min_support: 3, input_limit: 256, max_misses: 1, min_consecutive: 2)
     expect(described_class.settings[:initiative_attempts]).to eq(report_limit: 128, input_limit: 128)
     expect(described_class.settings[:outcome_listener]).to eq(
       enabled: true, history_limit: 1000, default_difficulty: 0.5, success_confidence: 0.7, failure_confidence: 0.5
@@ -23,9 +23,9 @@ RSpec.describe Legion::Extensions::Agentic::Learning, '.settings' do
       require 'tempfile'
 
       Tempfile.create(['learning', '.json']) do |file|
-        file.write(Legion::JSON.dump({ extensions: { agentic: { learning: { write_to_apollo: false, forecast: { max_episodes: 9 },
-                                                                           preference_learning: { decay_rate: 0 } },
-                                                               sibling: { enabled: true } } } }))
+        settings = { write_to_apollo: false, forecast: { max_episodes: 9, max_misses: 0 },
+                     preference_learning: { decay_rate: 0, max_options: 1, label_thresholds: { neutral: 0.3 } } }
+        file.write(Legion::JSON.dump({ extensions: { agentic: { learning: settings, sibling: { enabled: true } } } }))
         file.flush
         Legion::Settings.load(config_file: file.path, force: true)
         require 'legion/extensions/agentic/learning/habit/client'
@@ -37,6 +37,10 @@ RSpec.describe Legion::Extensions::Agentic::Learning, '.settings' do
           raise 'sibling lost' unless Legion::Settings[:extensions][:agentic][:sibling][:enabled]
           raise 'false lost' unless learning.settings[:write_to_apollo] == false
           raise 'zero lost' unless learning.settings[:preference_learning][:decay_rate] == 0
+          raise 'capacity lost' unless learning.settings[:preference_learning][:max_options] == 1
+          raise 'label override lost' unless learning.settings[:preference_learning][:label_thresholds][:neutral] == 0.3
+          raise 'nested defaults lost' unless learning.settings[:preference_learning][:label_thresholds][:preferred] == 0.6
+          raise 'disagreement limit lost' unless learning.settings[:forecast][:max_misses] == 0
           raise 'window lost' unless learning.settings[:forecast][:max_episodes] == 9
           raise 'partial defaults lost' unless learning.settings[:forecast][:min_support] == 3
           raise 'defaults overwritten' unless learning.default_settings[:forecast][:max_episodes] == 256

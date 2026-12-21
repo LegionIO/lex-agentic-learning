@@ -67,10 +67,9 @@ module Legion
                 neutral = preferences[:default_preference]
                 span = @preference_score < neutral ? neutral - preferences[:preference_floor] : preferences[:preference_ceiling] - neutral
                 normalized = 0.5 + (@preference_score - neutral).fdiv(2 * span)
-                Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Constants::PREFERENCE_LABELS.each do |range, label|
-                  return label if range.cover?(normalized)
-                end
-                :neutral
+                labels = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Constants::PREFERENCE_LABELS
+                thresholds = preferences[:label_thresholds]
+                labels.fetch(labels.drop(1).count { |label| normalized >= thresholds[label] })
               end
 
               def to_h(**)

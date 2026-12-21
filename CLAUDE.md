@@ -40,7 +40,7 @@ All actors extend `Legion::Extensions::Actors::Every` or `Actors::Subscription`.
 | `Learning::EpistemicCuriosity::Actor::Decay` | Every | 300s | `EpistemicCuriosity#decay_gaps` |
 | `Learning::Habit::Actor::Decay` | Every | 300s | `Habit#decay_habits` |
 | `Learning::Hebbian::Actors::Decay` | Every | 60s | `HebbianAssembly#decay` |
-| `Learning::PreferenceLearning::Actors::Decay` | Every | 300s | `PreferenceLearning#decay` |
+| `Legion::Extensions::Agentic::Learning::PreferenceLearning::Actor::Decay` | Every | `preference_learning.decay_interval`, 300s by default | `update_preference_learning` |
 | `Learning::OutcomeListener::Actor::OutcomeListener` | Subscription | task outcome events | `OutcomeListener#process_outcome` |
 
 The optional nested `OutcomeListener` subscription requires a host binding and connected transport. Set `extensions.agentic.learning.outcome_listener.enabled` to false to skip work on every delivery path. Eligible task outcomes update meta-learning, learning rate and scaffolding, with optional private lessons in local Apollo.

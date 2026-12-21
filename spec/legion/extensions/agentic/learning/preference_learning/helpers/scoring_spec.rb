@@ -10,8 +10,10 @@ RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning::Helper
 
   it 'uses the declared defaults when the host has not yet discovered the extension' do
     expect(Legion::Settings.get.merged_modules[:extensions][:agentic][:learning][:preference_learning]).to eq(
+      max_options: 200, report_limit: 5, comparison_limit: 10, stability_threshold: 0.1, decay_interval: 300,
       decay_rate: 0.01, decision_decay: 0.25, strategy_window: 32, min_wins: 2, min_margin: 0.08, default_preference: 0.5,
-      preference_floor: 0.0, preference_ceiling: 1.0, win_boost: 0.08, loss_penalty: 0.06
+      preference_floor: 0.0, preference_ceiling: 1.0, win_boost: 0.08, loss_penalty: 0.06,
+      label_thresholds: { disliked: 0.2, neutral: 0.4, preferred: 0.6, strongly_preferred: 0.8 }
     )
   end
 
@@ -30,6 +32,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning::Helper
 
   it 'rejects fractional or unsafe evidence counts and nonpositive or nonfinite margins' do
     {
+      max_options:     [-1, 1.5, '200', false, nil],
       strategy_window: [1, 33, 2.0, '8', nil],
       min_wins:        [1, 33, 2.5, '2', nil],
       min_margin:      [0, -0.01, 1.01, Float::INFINITY, Float::NAN, '0.08', nil, false]

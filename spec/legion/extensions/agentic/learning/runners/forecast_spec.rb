@@ -170,8 +170,27 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Runners::Forecast do
       expect(predict(history: rows)).to include(evaluated: 4, correct: 3, support: 4)
       forecast[:max_episodes] = 3
       expect(predict(history: rows)).to include(evaluated: 3, correct: 3, evidence_ids: %w[event:2 event:3 event:4])
-      expect(forecast).to eq(max_episodes: 3, min_support: 3, input_limit: 256)
+      expect(forecast).to eq(max_episodes: 3, min_support: 3, input_limit: 256, max_misses: 1, min_consecutive: 2)
       expect(predict(history: rows)).to eq(Legion::Extensions::Agentic::Learning::Habit::Client.new.forecast_follow_up(task: task, episodes: rows))
+    end
+
+    it 'uses configurable disagreement tolerance and always requires recent corroboration' do
+      history = [episode(number: 1), episode(number: 2, follow_up: 'examples'), episode(number: 3), episode(number: 4)]
+      expect(predict(history: history)).to include(status: :predicted, support: 3, opportunities: 4)
+      forecast[:max_misses] = 0
+      expect(predict(history: history)).to include(status: :abstained, support: 2, opportunities: 3)
+      forecast.merge!(max_misses: 1, min_consecutive: 3)
+      expect(predict(history: history)).to include(status: :abstained, support: 3, opportunities: 4)
+      expect(predict(history: history + [episode(number: 5)])).to include(status: :predicted, support: 3)
+    end
+
+    it 'accepts a larger majority window without increasing the stored evidence count' do
+      forecast.merge!(max_misses: 2, min_support: 4)
+      history = [episode(number: 1), episode(number: 2), episode(number: 3, follow_up: 'examples'),
+                 episode(number: 4, follow_up: 'summary'), episode(number: 5), episode(number: 6)]
+      expect(predict(history: history)).to include(status: :predicted, support: 4, opportunities: 6, evidence_ids: %w[event:1 event:2 event:5 event:6])
+      extra = [episode(number: 7), episode(number: 8), episode(number: 9)]
+      expect(predict(history: history + extra)).to include(support: 5, opportunities: 6, evidence_ids: %w[event:6 event:7 event:8 event:9])
     end
 
     it 'honors support separately from habit maturity without expanding the GAIA receipt' do
@@ -186,7 +205,8 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Runners::Forecast do
 
     it 'rejects invalid or unreachable thresholds and bounds raw input even with a smaller working window' do
       [{ min_support: 1 }, { max_episodes: 1 }, { max_episodes: 2 }, { max_episodes: '4' }, { min_support: 2.0 }, { input_limit: 0 },
-       { max_episodes: nil }].each do |invalid|
+       { min_consecutive: 1 }, { min_consecutive: 4 }, { min_consecutive: 2.0 }, { max_misses: -1 }, { max_misses: 3 },
+       { max_misses: false }, { max_episodes: nil }].each do |invalid|
         forecast.replace(Legion::Extensions::Agentic::Learning.default_settings[:forecast].merge(invalid))
         expect { predict(history: repeated) }.to raise_error(ArgumentError, /forecast\./)
       end

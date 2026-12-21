@@ -38,7 +38,7 @@ the direct children of `actors/`.
 - `Learning::EpistemicCuriosity::Actor::Decay` — every 300s, decays knowledge gaps
 - `Learning::Habit::Actor::Decay` — every 300s, prunes stale habits
 - `Learning::Hebbian::Actors::Decay` — every 60s, decays Hebbian assembly connection strength
-- `Learning::PreferenceLearning::Actors::Decay` — every 300s, decays older preference observations
+- `Legion::Extensions::Agentic::Learning::PreferenceLearning::Actor::Decay` decays scores every 300 seconds by default.
 - `Learning::OutcomeListener::Actor::OutcomeListener` handles terminal task notifications on a host-provided subscription and can write private lessons to local Apollo.
 
 ## Installation
@@ -97,6 +97,11 @@ Set any subset of these defaults under `extensions.agentic.learning.preference_l
 
 ```json
 {
+  "max_options": 200,
+  "report_limit": 5,
+  "comparison_limit": 10,
+  "stability_threshold": 0.1,
+  "decay_interval": 300,
   "decay_rate": 0.01,
   "decision_decay": 0.25,
   "strategy_window": 32,
@@ -106,15 +111,35 @@ Set any subset of these defaults under `extensions.agentic.learning.preference_l
   "preference_floor": 0.0,
   "preference_ceiling": 1.0,
   "win_boost": 0.08,
-  "loss_penalty": 0.06
+  "loss_penalty": 0.06,
+  "label_thresholds": {
+    "disliked": 0.2,
+    "neutral": 0.4,
+    "preferred": 0.6,
+    "strongly_preferred": 0.8
+  }
 }
 ```
 
-`decay_rate` applies during a background update. An explicit `decay_all(rate:)`
+`max_options` caps both the number of registered options per engine and
+the distinct actions offered to a replay. Setting it to zero blocks new
+registrations and makes replay abstain. Lowering it preserves existing options.
+`report_limit` controls top and bottom lists. `comparison_limit` controls
+the most compared list. An explicit `limit:` overrides the report default.
+All three counts accept nonnegative integers.
+
+The decay actor reads `decay_interval` in positive seconds when the host
+schedules it. `decay_rate` applies during each update. An explicit `decay_all(rate:)`
 overrides it for one call. `decision_decay` applies once per independent decision
 during replay. A replay uses one settings snapshot. New options start at
 `default_preference` and decay toward it. Feedback stays within the configured
 bounds.
+
+Reports classify scores as stable when their standard deviation falls below
+`stability_threshold`. Preference labels use the inclusive lower bounds in
+`label_thresholds`. The bounds must increase in the order shown and leave
+the normalized midpoint of 0.5 neutral. Lower scores fall into the
+`strongly_disliked` category.
 
 `strategy_window` is an integer from 2 to 32. `min_wins` is an integer from 2
 through that window size. Only wins after the latest direct rejection count.
@@ -171,9 +196,15 @@ accepts up to 300 raw rows and rejects 301 before scanning them. A setting of
 256. Learning filters unrelated rows, repeated
 event IDs and repeated conversations before taking the latest three.
 `forecast.min_support` defaults to 3 and must be an integer from 2 through
-`max_episodes`. The decision considers up to one more observation than that
-threshold. The two latest conversations must agree. A forecast cites at most the
-four most recent supporting IDs, even when the support count is higher.
+`max_episodes`. The decision considers the most recent `min_support + max_misses`
+observations within the retained history. `forecast.max_misses` defaults to
+1 and accepts integers from zero to one below `min_support`, preserving a
+majority. Set it to zero for unanimous support. `forecast.min_consecutive`
+defaults to 2 and requires that many consecutive matching conversations at
+the end of the window. It accepts integers from 2 through `min_support`.
+
+GAIA storage and Inference accept at most four evidence IDs per receipt.
+Forecasts cite the four most recent supporting IDs when support exceeds four.
 
 ## Technical task evidence
 

@@ -14,6 +14,7 @@ module Legion
             write_to_apollo:     true,
             min_lesson_severity: 0.3,
             curiosity:           { agenda_limit: 5 },
+            turn_jobs:           { max_pending: 16, queue_timeout: 30 },
             forecast:            { max_episodes: 256, min_support: 3, input_limit: 256, max_misses: 1, min_consecutive: 2 },
             initiative_attempts: { report_limit: 128, input_limit: 128 },
             outcome_listener:    {

@@ -21,6 +21,7 @@ module Legion
               include Legion::JSON::Helper
 
               def process_outcome(**payload)
+                started = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
                 statuses = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::TERMINAL_STATUSES
                 return skip_outcome(:unrecognized_status) unless statuses.include?(payload[:status].to_s)
                 return skip_outcome(:missing_task_context) unless valid_task_context?(payload)
@@ -33,13 +34,25 @@ module Legion
                 limit, difficulty, completed, failed = listener.values_at(:history_limit, :default_difficulty, :success_confidence, :failure_confidence)
                 validate_delivery!(limit: limit, default_difficulty: difficulty, success_confidence: completed, failure_confidence: failed)
 
+                log.debug("Outcome received identified=#{!payload[:message_id].to_s.strip.empty?} history_limit=#{limit}")
                 result = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.outcome_mutex.synchronize do
                   process_unique_outcome(payload, limit: limit, default_difficulty: difficulty)
                 end
                 # Never hold the shared model lock across an Apollo call.
-                return result unless result[:success] && !result[:skipped] && learning[:write_to_apollo] == true
+                if result[:skipped]
+                  log.debug('Outcome skipped reason=duplicate_outcome')
+                  return result
+                end
 
-                add_lesson(result, payload, confidence: result[:outcome] ? completed : failed, threshold: learning[:min_lesson_severity])
+                if result[:success] && learning[:write_to_apollo] == true
+                  add_lesson(result, payload, confidence: result[:outcome] ? completed : failed, threshold: learning[:min_lesson_severity])
+                end
+                duration_ms = ((::Process.clock_gettime(::Process::CLOCK_MONOTONIC) - started) * 1000).round(2)
+                if result[:success]
+                  log.info("Outcome learned task_success=#{result[:outcome]} lesson_prepared=#{result[:updates].key?(:lesson)} duration_ms=#{duration_ms}")
+                else
+                  log.warn("Outcome update failed reason=model_update duration_ms=#{duration_ms}")
+                end
                 result
               rescue IOError, SystemCallError => e
                 handle_exception(e, level: :warn, operation: :outcome_lesson_policy)
@@ -61,6 +74,11 @@ module Legion
               end
 
               def skip_outcome(reason)
+                if reason == :disabled
+                  log.debug('Outcome skipped reason=disabled')
+                else
+                  log.warn("Outcome skipped reason=#{reason}")
+                end
                 { success: false, skipped: true, reason: reason, outcome: nil }
               end
 
@@ -97,7 +115,6 @@ module Legion
                 updates[:learning_rate] = update_learning_rate_model(domain, success)
                 updates[:scaffolding] = update_scaffolding_model(domain, success, payload, default_difficulty: default_difficulty)
 
-                log.debug "[outcome_listener] domain=#{domain} success=#{success} updates=#{updates.keys}"
                 { success: updates.values.all? { |update| update.is_a?(Hash) && !update.key?(:error) },
                   domain: domain, outcome: success, evidence: :technical_execution, updates: updates }
               end

@@ -16,10 +16,15 @@ module Legion
                                                           Legion::Extensions::Helpers.const_defined?(:Lex, false)
 
               def detect_gaps(prior_results: {}, **)
+                started = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
                 gaps = Helpers::GapDetector.detect(prior_results)
                 log.debug "[curiosity] detected #{gaps.size} knowledge gaps"
 
                 created = create_wonders_from_gaps(gaps)
+                unless created.empty?
+                  duration = ((::Process.clock_gettime(::Process::CLOCK_MONOTONIC) - started) * 1000).round(2)
+                  log.info("Curiosity updated gaps=#{gaps.size} created=#{created.size} duration_ms=#{duration}")
+                end
                 build_detect_result(gaps, created)
               end
 
@@ -32,7 +37,7 @@ module Legion
                   source_trace_ids: source_trace_ids
                 )
                 wonder_store.store(wonder)
-                log.info "[curiosity] manually generated wonder: #{question}"
+                log.info("Curiosity question added active=#{wonder_store.active_count}")
                 wonder
               end
 
@@ -43,7 +48,7 @@ module Legion
                 return { error: :not_explorable, reason: :max_attempts } unless Helpers::Wonder.explorable?(wonder)
 
                 wonder_store.update(wonder_id, attempts: wonder[:attempts] + 1, last_explored_at: Time.now.utc)
-                log.info "[curiosity] exploring: #{wonder[:question]} (attempt ##{wonder[:attempts] + 1})"
+                log.info("Curiosity exploration started attempt=#{wonder[:attempts] + 1}")
                 { exploring: true, wonder_id: wonder_id, attempt: wonder[:attempts] + 1 }
               end
 
@@ -78,7 +83,7 @@ module Legion
 
                 capacity = Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::MAX_WONDERS
                 wonders = limit.zero? ? [] : wonder_store.top_balanced(limit: [limit, capacity].min)
-                log.debug "[curiosity] forming agenda from #{wonders.size} wonders"
+                log.debug("Curiosity agenda active=#{wonder_store.active_count} limit=#{limit} selected=#{wonders.size}")
                 { agenda: wonders.map { |w| format_agenda_item(w) }, source: :curiosity }
               end
 
@@ -123,18 +128,18 @@ module Legion
 
                 # Mark as being explored (increments attempts, sets cooldown)
                 wonder_store.update(wonder_id, attempts: wonder[:attempts] + 1, last_explored_at: Time.now.utc)
-                log.info "[curiosity:self_inquiry] asking: #{question} (domain=#{domain})"
+                log.debug("Curiosity inquiry started attempt=#{wonder[:attempts] + 1}")
 
                 insight = query_llm_for_wonder(question, domain)
 
                 if insight
                   store_insight_in_apollo(question, insight, domain)
                   wonder_store.mark_resolved(wonder_id, resolution: insight, actual_gain: 0.6)
-                  log.info "[curiosity:self_inquiry] resolved wonder=#{wonder_id} domain=#{domain}"
+                  log.info('Curiosity inquiry resolved')
                   { wonder_id: wonder_id, question: question, domain: domain, resolved: true,
                     insight: insight[0..120] }
                 else
-                  log.warn "[curiosity:self_inquiry] LLM unavailable for wonder=#{wonder_id}, will retry later"
+                  log.warn('Curiosity inquiry deferred reason=llm_unavailable')
                   { wonder_id: wonder_id, question: question, domain: domain, resolved: false,
                     reason: :llm_unavailable }
                 end
@@ -208,7 +213,6 @@ module Legion
                                                                   :salience, :information_gain, :source_trace_ids))
                   wonder_store.store(wonder)
                   created << wonder
-                  log.info "[curiosity] new wonder: #{wonder[:question]} (#{wonder[:gap_type]}/#{wonder[:domain]})"
                 end
               end
 
@@ -226,7 +230,7 @@ module Legion
 
               def build_resolve_result(wonder, resolved, actual_gain)
                 reward = actual_gain * Helpers::Constants::CURIOSITY_REWARD_MULTIPLIER
-                log.info "[curiosity] resolved: #{wonder[:question]} gain=#{actual_gain.round(2)}"
+                log.info("Curiosity question resolved gain=#{actual_gain.round(2)}")
                 { resolved: true, wonder_id: wonder[:wonder_id], actual_gain: actual_gain,
                   expected_gain: wonder[:information_gain], reward: reward,
                   domain: resolved[:domain], resolution_rate: wonder_store.resolution_rate.round(3) }

@@ -47,11 +47,63 @@ the direct children of `actors/`.
 gem 'lex-agentic-learning'
 ```
 
-LegionIO registers the forecast as a local runner. For standalone use, require
+LegionIO registers forecast and turn interpretation as local runners. For standalone use, require
 the client or helper shown in each example. Its settings file registers
 `Legion::Extensions::Agentic::Learning.default_settings` with the native loader
 under `extensions.agentic.learning`. Partial overrides, explicit zeroes and
 disabled features survive registration and settings reloads.
+
+## Local turn interpretation
+
+After accepting a human turn, a host can submit interpretation and review to
+`Legion::Extensions::Agentic::Learning::TurnJobs`. The host supplies the worker
+principal and a private, zero-argument Proc. The Proc owns permission checks,
+model calls and the final update to the original turn. It must recheck current
+ownership and evidence before applying a delayed result.
+
+```ruby
+require 'legion/extensions/agentic/learning/turn_jobs'
+
+jobs = Legion::Extensions::Agentic::Learning::TurnJobs
+receipt = jobs.submit(principal: worker, operation: interpret_turn, cleanup: release_unstarted,
+                      conversation_id: conversation_id, exchange_id: exchange_id)
+```
+
+`hosted?` reports whether Learning has a host registration. `available?` checks
+whether the local runner and dispatcher are ready and admission is enabled.
+Submission can still return `full` or `rejected`. A standalone client gets
+`unavailable` and never runs the callback inline.
+
+Dispatch queues work on the same node. Ingress checks the supplied worker's
+permission to execute `runners/agentic/learning/runners/turns/interpret`.
+The job carries only a random operation ID. Runner requests task tracking and
+emits a completion or failure with subtask checks disabled. When the host tracks
+the task, its outcome observer can record technical execution evidence. That
+evidence does not count as a human observation or a preference.
+The caller receives `queued` on admission. Only a completed operation returning
+`{ success: true, status: :learned }` earns credit. The runner also accepts
+the failure statuses `stale`, `deferred`, `unavailable`, `failed` and `cancelled`.
+
+Under `extensions.agentic.learning.turn_jobs`, `max_pending` defaults to 16
+queued and running turns together. Zero disables admission. `queue_timeout`
+defaults to 30 seconds. Learning discards expired work on the next submission
+or delivery. The optional cleanup callback runs once if an operation never
+starts. The operation owns cleanup once it starts. Call `jobs.reset!` when
+retiring a host to cancel waiting work and invalidate its receipts. Callbacks
+stay in memory and do not survive process restart.
+
+### Learning logs
+
+The optional `conversation_id:` and `exchange_id:` keywords keep queue and worker
+logs correlated across threads. They enter native log fields only. The callback,
+IDs and human text stay out of task arguments. Native logging preserves the host's
+request context. Debug
+messages show admission depth, capacity, evidence counts and abstention
+decisions. Info messages report job start, queue delay and successful
+completion, including elapsed milliseconds. Warnings identify refusals,
+expired turns, denied handoffs and failed results. Forecasts, strategy choices,
+curiosity updates, fermentation, plasticity and task outcomes report decisions without
+copying the callback, operation ID, question or evidence into the message.
 
 ## Curiosity agendas
 

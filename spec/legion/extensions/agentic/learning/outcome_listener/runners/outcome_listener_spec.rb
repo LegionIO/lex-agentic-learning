@@ -28,6 +28,21 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
   end
 
   describe '#process_outcome' do
+    it 'reports technical failure as one learned outcome without logging the delivery envelope' do
+      messages = []
+      %i[debug info warn].each do |level|
+        allow(described_class.log).to receive(level) { |message| messages << [level, message] }
+      end
+      payload = failed_payload.merge(message_id: 'opaque-operation', body: 'private input')
+      expect(described_class.process_outcome(**payload)).to include(success: true, outcome: false)
+      expect(described_class.process_outcome(**payload)).to include(skipped: true)
+      outcomes = messages.filter_map { |level, message| message if level == :info }
+      expect(outcomes.size).to eq(1)
+      expect(outcomes.first).to include('task_success=false', 'duration_ms=')
+      expect(messages.last).to eq([:debug, 'Outcome skipped reason=duplicate_outcome'])
+      expect(messages.inspect).not_to include('opaque-operation', 'private input', failed_payload[:source_agent])
+    end
+
     it 'exposes only the keyword-dispatched operation on the runner, with no settings or routing helpers' do
       expect(described_class.public_instance_methods(false)).to eq([:process_outcome])
       expect(described_class.instance_method(:process_outcome).parameters).to eq([%i[keyrest payload]])

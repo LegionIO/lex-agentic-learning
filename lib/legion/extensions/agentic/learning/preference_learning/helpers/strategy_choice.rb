@@ -2,6 +2,7 @@
 
 require 'legion/extensions/agentic/learning/settings'
 require 'legion/extensions/agentic/learning/preference_learning/helpers/scoring'
+require 'legion/logging'
 
 module Legion
   module Extensions
@@ -12,10 +13,13 @@ module Legion
             # Replay independent human decisions in order. Neither elapsed time nor
             # technical task completions count as evidence of what a human wants.
             module StrategyChoice
+              extend Legion::Logging::Helper
+
               LABEL = /\A[a-z][a-z0-9_.-]{0,63}\z/
               FIELDS = %i[id task agent_id identity source supersedes action outcome winner loser].freeze
 
               def self.choose(task:, options:, evidence:, agent_id: nil, identity: nil, **)
+                started = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
                 task = label(value: task)
                 return abstain(reason: :invalid_task) unless task
 
@@ -29,13 +33,19 @@ module Legion
                 return abstain(reason: :invalid_evidence) unless evidence.is_a?(Array)
 
                 events = active_events(evidence: evidence, task: task, options: offered, owner: owner, window: preferences[:strategy_window])
+                log.debug("Strategy input options=#{offered.size} evidence=#{evidence.size} eligible=#{events.size}")
                 ranked = replay(events: events, options: offered, neutral: preferences[:default_preference], rate: preferences[:decision_decay],
                                 boost: preferences[:win_boost], penalty: preferences[:loss_penalty],
                                 bounds: preferences[:preference_floor]..preferences[:preference_ceiling])
                 return abstain(reason: :no_evidence, ranked: ranked) if events.empty?
 
-                decision(events: events, ranked: ranked, neutral: preferences[:default_preference], ceiling: preferences[:preference_ceiling],
-                         min_wins: preferences[:min_wins], min_margin: preferences[:min_margin])
+                result = decision(events: events, ranked: ranked, neutral: preferences[:default_preference], ceiling: preferences[:preference_ceiling],
+                                  min_wins: preferences[:min_wins], min_margin: preferences[:min_margin])
+                if result[:choice]
+                  elapsed = ((::Process.clock_gettime(::Process::CLOCK_MONOTONIC) - started) * 1000).round(2)
+                  log.info("Strategy chosen support=#{events.size} confidence=#{result[:confidence]} duration_ms=#{elapsed}")
+                end
+                result
               end
 
               def self.option_labels(options:, limit:, **)
@@ -175,6 +185,12 @@ module Legion
               end
 
               def self.abstain(reason:, ranked: [], events: {}, **)
+                case reason
+                when :invalid_task, :invalid_options, :invalid_scope, :invalid_evidence
+                  log.warn("Strategy declined reason=#{reason}")
+                when :no_evidence, :insufficient_support, :uncertain
+                  log.debug("Strategy abstained reason=#{reason} evidence=#{events.size}")
+                end
                 { status: :abstained, choice: nil, reason: reason, confidence: 0.0, ranked: ranked, evidence_ids: events.keys }
               end
             end

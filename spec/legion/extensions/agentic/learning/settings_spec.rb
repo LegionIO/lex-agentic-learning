@@ -5,10 +5,24 @@ require 'rbconfig'
 require 'legion/extensions/agentic/learning/settings'
 
 RSpec.describe Legion::Extensions::Agentic::Learning, '.settings' do
+  it 'loads native logging when fermentation and plasticity run as standalone clients' do
+    examples = {
+      'fermentation' => 'Fermentation::Client.new.create_substrate(substrate_type: :raw_idea, domain: :general)',
+      'plasticity'   => 'Plasticity::Client.new.create_pathway(label: "example")'
+    }
+    examples.each do |component, operation|
+      code = "abort 'failed action' unless Legion::Extensions::Agentic::Learning::#{operation}[:success]"
+      _output, error, status = Open3.capture3({ 'LEGION_DNS_BOOTSTRAP' => 'false' }, RbConfig.ruby, '-Ilib',
+                                              "-rlegion/extensions/agentic/learning/#{component}", '-e', code)
+      expect(status).to be_success, error
+    end
+  end
+
   it 'installs the extension defaults under the canonical nested path before discovery' do
     expect(described_class.settings).to equal(Legion::Settings[:extensions][:agentic][:learning])
     expect(Legion::Settings.get.merged_modules[:extensions][:agentic][:learning]).to eq(described_class.default_settings)
     expect(described_class.settings.dig(:curiosity, :agenda_limit)).to eq(5)
+    expect(described_class.settings[:turn_jobs]).to eq(max_pending: 16, queue_timeout: 30)
     expect(described_class.settings[:forecast]).to eq(max_episodes: 256, min_support: 3, input_limit: 256, max_misses: 1, min_consecutive: 2)
     expect(described_class.settings[:initiative_attempts]).to eq(report_limit: 128, input_limit: 128)
     expect(described_class.settings[:outcome_listener]).to eq(

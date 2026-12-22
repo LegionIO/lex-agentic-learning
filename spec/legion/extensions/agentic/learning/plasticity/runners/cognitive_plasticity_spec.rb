@@ -4,6 +4,17 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Plasticity::Runners::Cogni
   let(:client) { Legion::Extensions::Agentic::Learning::Plasticity::Client.new }
 
   describe '#create_pathway' do
+    it 'reports strength and missing targets without copying pathway labels or identifiers' do
+      messages = []
+      allow(client.log).to receive(:info) { |message| messages << message }
+      allow(client.log).to receive(:warn) { |message| messages << message }
+      client.create_pathway(label: 'private label')
+      expect(client.weaken_pathway(pathway_id: 'missing-id')).to include(success: false)
+      expect(messages.first).to include('strength=0.3', 'duration_ms=')
+      expect(messages.last).to include('reason=not_found')
+      expect(messages.inspect).not_to include('private label', 'missing-id')
+    end
+
     it 'returns success with pathway hash' do
       result = client.create_pathway(label: 'test')
       expect(result[:success]).to be true

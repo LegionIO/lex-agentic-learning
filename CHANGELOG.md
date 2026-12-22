@@ -3,9 +3,15 @@
 ## [0.1.16] - 2026-12-22
 
 ### Added
+- Run deferred turn interpretation through Learning's local `Turns.interpret` runner. The host supplies a worker principal and a private callback. Dispatch sends only a random operation ID through Ingress.
+- Limit queued and running turns with `turn_jobs.max_pending` and expire waiting work with `turn_jobs.queue_timeout`. Cancel waiting callbacks on reset and release unused reservations on rejection.
+- Report queue delay, run time, admission failures and learning decisions through native logging. Preserve host context and keep callback content out of lifecycle messages.
+- Request task tracking without chaining subtasks. Keep technical outcomes distinct from human learning.
+- Carry optional conversation and exchange identifiers across workers in native logging fields. Report fermentation and plasticity changes without copying user labels or content.
 - Read `extensions.agentic.learning.curiosity.agenda_limit` when forming an agenda. The default remains five. A limit of zero returns an empty agenda and preserves every queued question.
 
 ### Fixed
+- Report an unsupported substrate type as a failed creation instead of returning an empty success.
 - Load logging and Learning settings when requiring the standalone Curiosity client.
 
 ## [0.1.15] - 2026-12-19

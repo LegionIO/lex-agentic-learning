@@ -12,6 +12,7 @@
 - Read `extensions.agentic.learning.curiosity.agenda_limit` when forming an agenda. The default remains five. A limit of zero returns an empty agenda and preserves every queued question.
 
 ### Fixed
+- Reuse existing counts when logging curiosity updates. Agenda diagnostics report the number selected without scanning the stored questions, even when the limit is zero.
 - Report an unsupported substrate type as a failed creation instead of returning an empty success.
 - Load logging and Learning settings when requiring the standalone Curiosity client.
 

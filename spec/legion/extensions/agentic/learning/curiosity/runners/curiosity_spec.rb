@@ -4,6 +4,12 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curios
   let(:client) { Legion::Extensions::Agentic::Learning::Curiosity::Client.new }
 
   describe '#detect_gaps' do
+    it 'reuses the active count from the report for diagnostics' do
+      allow(client).to receive(:compute_intensity).and_return(0.0)
+      expect(client.wonder_store).to receive(:active_count).once.and_call_original
+      expect(client.detect_gaps[:active_count]).to eq(0)
+    end
+
     it 'returns gap detection results' do
       result = client.detect_gaps(prior_results: {})
       expect(result[:gaps_detected]).to eq(0)
@@ -33,6 +39,11 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curios
   end
 
   describe '#generate_wonder' do
+    it 'does not recount active questions after checking admission capacity' do
+      expect(client.wonder_store).to receive(:active_count).at_most(:once).and_call_original
+      client.generate_wonder(question: 'What changed?')
+    end
+
     it 'manually creates a wonder' do
       wonder = client.generate_wonder(
         question: 'How does Consul ACL work?',
@@ -125,6 +136,23 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curios
       Legion::Settings.with_overlay(extensions: { agentic: { learning: { curiosity: value } } }, &)
     end
 
+    %i[debug fatal].each do |level|
+      it "uses only the selected items for agenda diagnostics at #{level} level" do
+        wonder = client.generate_wonder(question: 'What changed?')
+        logger = Legion::Logging::TaggedLogger.new(segments: %w[learning curiosity], level: level)
+        allow(client).to receive(:log).and_return(logger)
+        store = client.wonder_store
+        expect(store).not_to receive(:active_count)
+        expect(store).not_to receive(:active_wonders)
+        allow(store).to receive(:top_balanced).with(limit: 1).and_return([wonder])
+
+        with_curiosity(agenda_limit: 0) { expect(client.form_agenda[:agenda]).to be_empty }
+        expect(store).not_to have_received(:top_balanced)
+        with_curiosity(agenda_limit: 1) { expect(client.form_agenda[:agenda].size).to eq(1) }
+        expect(store).to have_received(:top_balanced).once
+      end
+    end
+
     it 'limits only the returned ranked items on both a hosted runner and a standalone client' do
       [Object.new.extend(described_class), client].each do |receiver|
         7.times { |i| receiver.generate_wonder(question: "test #{i}", domain: :release, salience: i.fdiv(10)) }
@@ -178,6 +206,12 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curios
   end
 
   describe '#decay_wonders' do
+    it 'counts remaining questions once for both the message and result' do
+      client.generate_wonder(question: 'What changed?')
+      expect(client.wonder_store).to receive(:active_count).once.and_call_original
+      expect(client.decay_wonders[:remaining]).to eq(1)
+    end
+
     it 'prunes exhausted wonders' do
       client.generate_wonder(question: 'fading?', salience: 0.01)
       result = client.decay_wonders(hours_elapsed: 10.0)

@@ -37,7 +37,7 @@ module Legion
                   source_trace_ids: source_trace_ids
                 )
                 wonder_store.store(wonder)
-                log.info("Curiosity question added active=#{wonder_store.active_count}")
+                log.info("Curiosity question added total_generated=#{wonder_store.total_generated}")
                 wonder
               end
 
@@ -86,7 +86,7 @@ module Legion
 
                 capacity = Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::MAX_WONDERS
                 wonders = limit.zero? ? [] : wonder_store.top_balanced(limit: [limit, capacity].min)
-                log.debug("Curiosity agenda active=#{wonder_store.active_count} limit=#{limit} selected=#{wonders.size}")
+                log.debug("Curiosity agenda limit=#{limit} selected=#{wonders.size}")
                 { agenda: wonders.map { |w| format_agenda_item(w) }, source: :curiosity }
               end
 
@@ -100,8 +100,9 @@ module Legion
 
               def decay_wonders(hours_elapsed: 1.0, **)
                 pruned = wonder_store.decay_all(hours_elapsed: hours_elapsed)
-                log.debug "[curiosity] decay: pruned=#{pruned} remaining=#{wonder_store.active_count}"
-                { pruned: pruned, remaining: wonder_store.active_count }
+                remaining = wonder_store.active_count
+                log.debug "[curiosity] decay: pruned=#{pruned} remaining=#{remaining}"
+                { pruned: pruned, remaining: remaining }
               end
 
               # Autonomous self-inquiry: picks the top explorable wonder, asks the LLM,
@@ -227,13 +228,14 @@ module Legion
               def build_detect_result(gaps, created)
                 intensity = compute_intensity
                 top = wonder_store.top_balanced(limit: 3)
-                log.debug "[curiosity] intensity=#{intensity.round(3)} active=#{wonder_store.active_count}"
+                active_count = wonder_store.active_count
+                log.debug "[curiosity] intensity=#{intensity.round(3)} active=#{active_count}"
                 { gaps_detected: gaps.size, wonders_created: created.size, curiosity_intensity: intensity,
                   top_wonders: top.map do |w|
                     { wonder_id: w[:wonder_id], question: w[:question],
                                   score: Helpers::Wonder.score(w).round(3) }
                   end,
-                  active_count: wonder_store.active_count }
+                  active_count: active_count }
               end
 
               def build_resolve_result(wonder, resolved, actual_gain)

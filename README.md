@@ -37,7 +37,7 @@ the direct children of `actors/`.
 - `Learning::Curiosity::Actor::Decay` — every 300s, decays wonder salience
 - `Learning::EpistemicCuriosity::Actor::Decay` — every 300s, decays knowledge gaps
 - `Learning::Habit::Actor::Decay` — every 300s, prunes stale habits
-- `Learning::Hebbian::Actors::Decay` — every 60s, decays Hebbian assembly connection strength
+- `Legion::Extensions::Agentic::Learning::Hebbian::Actor::Decay` calls `update_hebbian` every 60 seconds.
 - `Legion::Extensions::Agentic::Learning::PreferenceLearning::Actor::Decay` decays scores every 300 seconds by default.
 - `Learning::OutcomeListener::Actor::OutcomeListener` handles terminal task notifications on a host-provided subscription and can write private lessons to local Apollo.
 

@@ -1,47 +1,38 @@
 # lex-agentic-learning
 
-**Parent**: `../CLAUDE.md`
+The 15 modules under `Legion::Extensions::Agentic::Learning` cover learning, adaptation and knowledge acquisition. Version 0.1.15 registers [defaults](lib/legion/extensions/agentic/learning/settings.rb) under `extensions.agentic.learning`. See the [README](README.md) for the full module list, examples and verification commands.
 
-## What Is This Gem?
+## Key Sub-Modules
 
-Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bundles 15 sub-modules into one loadable unit under `Legion::Extensions::Agentic::Learning`.
+| Module | Purpose | Entry points |
+| --- | --- | --- |
+| Curiosity | Identify knowledge gaps and maintain the wonder queue | `detect_gaps`, `generate_wonder`, `decay_wonders` |
+| Hebbian | Learn connection weights from co-activation | `co_activate_units`, `query_weight`, `update_hebbian` |
+| Habit | Learn recurring actions and track maturity | `observe_action`, `suggest_habit`, `habit_stats` |
+| MetaLearning | Compare strategies within each domain | `record_learning_episode`, `recommend_learning_strategy` |
+| Procedural | Acquire skills through repeated practice | `create_skill`, `practice_skill`, `execute_production` |
+| PreferenceLearning | Score observed choices and decay preferences | `record_preference_comparison`, `update_preference_learning` |
+| OutcomeListener | Turn terminal task events into technical evidence | `process_outcome` |
 
-**Gem**: `lex-agentic-learning`
-**Version**: 0.1.15
-**Namespace**: `Legion::Extensions::Agentic::Learning`
+## Key Design Notes
 
-## Sub-Modules
-
-| Sub-Module | Source Gem | Purpose | Runner Methods |
-|---|---|---|---|
-| `Learning::Curiosity` | `lex-curiosity` | Intrinsic curiosity — knowledge gap detection, wonder queue, salience decay | `detect_gaps`, `add_wonder`, `decay_wonders`, `curiosity_status` |
-| `Learning::EpistemicCuriosity` | `lex-epistemic-curiosity` | Information-gap theory — specific vs. diversive curiosity | `add_knowledge_gap`, `decay_gaps`, `epistemic_curiosity_status` |
-| `Learning::Hebbian` | `lex-hebbian-assembly` | Cell assembly formation — neurons that fire together wire together | `fire_units`, `decay`, `hebbian_assembly_status` |
-| `Learning::Habit` | `lex-habit` | Habit formation — action sequence pattern recognition, maturity stages | `record_action`, `decay_habits`, `habit_status` |
-| `Learning::LearningRate` | `lex-learning-rate` | Dynamic learning rate adaptation based on accuracy and stability | `update_learning_rate`, `learning_rate_status` |
-| `Learning::MetaLearning` | `lex-meta-learning` | Learning-to-learn — strategy selection per domain | `update_strategy`, `meta_learning_status` |
-| `Learning::PreferenceLearning` | `lex-preference-learning` | Learns stable preferences from choices over time | `record_choice`, `decay`, `preference_learning_status` |
-| `Learning::Procedural` | `lex-procedural-learning` | Skill acquisition through practice — automatization | `procedural_learning`, `procedural_learning_status` |
-| `Learning::Anchoring` | `lex-anchoring` | Anchoring bias in estimation | `anchoring`, `anchoring_status` |
-| `Learning::Plasticity` | `lex-cognitive-plasticity` | Neural-style plasticity — synaptic weight adjustment | `cognitive_plasticity`, `plasticity_status` |
-| `Learning::Scaffolding` | `lex-cognitive-scaffolding` | Temporary learning assists that fade as competence grows | `cognitive_scaffolding`, `scaffolding_status` |
-| `Learning::Fermentation` | `lex-cognitive-fermentation` | Time-based transformation of knowledge | `cognitive_fermentation`, `fermentation_status` |
-| `Learning::Chrysalis` | `lex-cognitive-chrysalis` | Metamorphic state change — transformation through withdrawal | `cognitive_chrysalis`, `chrysalis_status` |
-| `Learning::Catalyst` | `lex-cognitive-catalyst` | Accelerating cognitive transformation | `cognitive_catalyst`, `catalyst_status` |
-| `Learning::OutcomeListener` | (inline) | Outcome-gated learning — listens for task completions and updates meta-learning, learning rate, and scaffolding models; writes lessons to Apollo when enabled | `process_outcome`, `outcome_listener_status` |
+- GAIA maps Curiosity's `detect_gaps` to `working_memory_integration`. OutcomeListener receives events through a subscription.
+- `Legion::Extensions::Agentic::Learning::Runners::Forecast.forecast_follow_up(task:, episodes:)` is local. Supply independent conversations for one partnership. A prediction cites at most four evidence IDs.
+- `Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::StrategyChoice.choose` replays explicit judgments. Keep each relationship separate. Technical success alone cannot establish that the partner found a result helpful.
+- The outcome runner accepts keyword fields. The standalone client also accepts a task envelope. Identified redeliveries share a bounded process-local history across clients.
 
 ## Actors
 
-All actors extend `Legion::Extensions::Actors::Every` or `Actors::Subscription`.
+The host must wire these nested actors explicitly. Preference decay uses the configured interval in seconds.
 
 | Actor | Type | Interval / Trigger | Target Method |
 |---|---|---|---|
-| `Learning::Curiosity::Actor::Decay` | Every | 300s | `Curiosity#decay_wonders` |
-| `Learning::EpistemicCuriosity::Actor::Decay` | Every | 300s | `EpistemicCuriosity#decay_gaps` |
-| `Learning::Habit::Actor::Decay` | Every | 300s | `Habit#decay_habits` |
-| `Learning::Hebbian::Actors::Decay` | Every | 60s | `HebbianAssembly#decay` |
+| `Legion::Extensions::Agentic::Learning::Curiosity::Actor::Decay` | Every | 300s | `decay_wonders` |
+| `Legion::Extensions::Agentic::Learning::EpistemicCuriosity::Actor::Decay` | Every | 300s | `decay_gaps` |
+| `Legion::Extensions::Agentic::Learning::Habit::Actor::Decay` | Every | 300s | `decay_habits` |
+| `Legion::Extensions::Agentic::Learning::Hebbian::Actor::Decay` | Every | 60s | `update_hebbian` |
 | `Legion::Extensions::Agentic::Learning::PreferenceLearning::Actor::Decay` | Every | `preference_learning.decay_interval`, 300s by default | `update_preference_learning` |
-| `Learning::OutcomeListener::Actor::OutcomeListener` | Subscription | task outcome events | `OutcomeListener#process_outcome` |
+| `Legion::Extensions::Agentic::Learning::OutcomeListener::Actor::OutcomeListener` | Subscription | task outcome events | `process_outcome` |
 
 The optional nested `OutcomeListener` subscription requires a host binding and connected transport. Set `extensions.agentic.learning.outcome_listener.enabled` to false to skip work on every delivery path. Eligible task outcomes update meta-learning, learning rate and scaffolding, with optional private lessons in local Apollo.
 
@@ -56,16 +47,3 @@ The optional nested `OutcomeListener` subscription requires a host binding and c
 | `legion-logging` >= 1.5.0 | Logging |
 | `legion-settings` >= 1.4.5 | Settings |
 | `legion-transport` >= 1.3.9 | AMQP |
-
-## Tick Integration
-
-- `Learning::Curiosity` maps to the `working_memory_integration` tick phase via `detect_gaps`
-- `Learning::OutcomeListener` integrates with the task completion event stream (subscription-based, not tick-based)
-
-## Development
-
-```bash
-bundle install
-bundle exec rspec        # 0 failures
-bundle exec rubocop      # 0 offenses
-```

@@ -5,7 +5,7 @@ Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bu
 ## Overview
 
 **Gem**: `lex-agentic-learning`
-**Version**: 0.1.15
+**Version**: 0.1.16
 **Namespace**: `Legion::Extensions::Agentic::Learning`
 
 ## Sub-Modules
@@ -52,6 +52,13 @@ the client or helper shown in each example. Its settings file registers
 `Legion::Extensions::Agentic::Learning.default_settings` with the native loader
 under `extensions.agentic.learning`. Partial overrides, explicit zeroes and
 disabled features survive registration and settings reloads.
+
+## Curiosity agendas
+
+`Curiosity::Client#form_agenda` reads `extensions.agentic.learning.curiosity.agenda_limit`
+on every call. Set it to a nonnegative integer to choose how many active questions
+to return in the usual domain-balanced order. The default is five. Zero returns an
+empty agenda. Changing the limit leaves the queue and resolved questions intact.
 
 ## Choosing a strategy from human decisions
 

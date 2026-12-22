@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.16] - 2026-12-22
+
+### Added
+- Read `extensions.agentic.learning.curiosity.agenda_limit` when forming an agenda. The default remains five. A limit of zero returns an empty agenda and preserves every queued question.
+
+### Fixed
+- Load logging and Learning settings when requiring the standalone Curiosity client.
+
 ## [0.1.15] - 2026-12-19
 
 ### Dependencies

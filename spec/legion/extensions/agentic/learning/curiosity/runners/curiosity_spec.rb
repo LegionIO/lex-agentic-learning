@@ -121,6 +121,34 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curios
   end
 
   describe '#form_agenda' do
+    def with_curiosity(value, &)
+      Legion::Settings.with_overlay(extensions: { agentic: { learning: { curiosity: value } } }, &)
+    end
+
+    it 'limits only the returned ranked items on both a hosted runner and a standalone client' do
+      [Object.new.extend(described_class), client].each do |receiver|
+        7.times { |i| receiver.generate_wonder(question: "test #{i}", domain: :release, salience: i.fdiv(10)) }
+        original = receiver.form_agenda[:agenda]
+        expect(original.length).to eq(5)
+        with_curiosity(agenda_limit: 2) do
+          expect(receiver.form_agenda(agenda_limit: 7)[:agenda]).to eq(original.first(2))
+        end
+        with_curiosity(agenda_limit: 0) { expect(receiver.form_agenda).to eq(agenda: [], source: :curiosity) }
+        with_curiosity(agenda_limit: 7) { expect(receiver.form_agenda[:agenda].length).to eq(7) }
+        expect(receiver.form_agenda[:agenda]).to eq(original)
+        expect(receiver.wonder_stats[:active]).to eq(7)
+      end
+    end
+
+    it 'rejects malformed live settings without consuming a question' do
+      client.generate_wonder(question: 'What changed?', domain: :release)
+      with_curiosity(false) { expect { client.form_agenda }.to raise_error(ArgumentError, /curiosity must be a hash/) }
+      [nil, false, -1, 1.5, '2'].each do |limit|
+        with_curiosity(agenda_limit: limit) { expect { client.form_agenda }.to raise_error(ArgumentError, /curiosity\.agenda_limit/) }
+      end
+      expect(client.form_agenda[:agenda].map { |item| item[:summary] }).to eq(['What changed?'])
+    end
+
     it 'converts top wonders to agenda items' do
       client.generate_wonder(question: 'Why?', domain: :test)
       result = client.form_agenda

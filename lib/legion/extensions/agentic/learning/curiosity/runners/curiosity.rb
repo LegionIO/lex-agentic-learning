@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require 'legion/logging'
+require 'legion/extensions/agentic/learning/settings'
+
 module Legion
   module Extensions
     module Agentic
@@ -8,6 +11,7 @@ module Legion
           module Runners
             # Runner methods for the curiosity engine: gap detection, wonder lifecycle, agenda formation.
             module Curiosity
+              include Legion::Logging::Helper
               include Legion::Extensions::Helpers::Lex if Legion::Extensions.const_defined?(:Helpers, false) &&
                                                           Legion::Extensions::Helpers.const_defined?(:Lex, false)
 
@@ -66,7 +70,14 @@ module Legion
               end
 
               def form_agenda(**)
-                wonders = wonder_store.top_balanced(limit: 5)
+                curiosity = Legion::Extensions::Agentic::Learning.settings[:curiosity]
+                raise ArgumentError, 'curiosity must be a hash' unless curiosity.is_a?(Hash)
+
+                limit = curiosity[:agenda_limit]
+                raise ArgumentError, 'curiosity.agenda_limit must be a nonnegative integer' unless limit.is_a?(Integer) && limit >= 0
+
+                capacity = Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::MAX_WONDERS
+                wonders = limit.zero? ? [] : wonder_store.top_balanced(limit: [limit, capacity].min)
                 log.debug "[curiosity] forming agenda from #{wonders.size} wonders"
                 { agenda: wonders.map { |w| format_agenda_item(w) }, source: :curiosity }
               end

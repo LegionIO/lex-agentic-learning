@@ -54,8 +54,11 @@ module Legion
 
               def resolve_wonder(wonder_id:, resolution:, actual_gain: 0.5, **)
                 wonder = wonder_store.get(wonder_id)
-                return { error: :not_found } unless wonder
-                return { error: :already_resolved } if wonder[:resolved]
+                if !wonder || wonder[:resolved]
+                  reason = wonder ? :already_resolved : :not_found
+                  log.warn("Curiosity resolution declined reason=#{reason}")
+                  return { error: reason }
+                end
 
                 resolved = wonder_store.mark_resolved(wonder_id, resolution: resolution, actual_gain: actual_gain)
                 build_resolve_result(wonder, resolved, actual_gain)
@@ -88,9 +91,11 @@ module Legion
               end
 
               def wonder_stats(**)
-                { total_generated: wonder_store.total_generated, active: wonder_store.active_count,
-                  resolved: wonder_store.resolved_count, resolution_rate: wonder_store.resolution_rate.round(3),
-                  intensity: compute_intensity.round(3), domains: wonder_store.domain_stats }
+                stats = { total_generated: wonder_store.total_generated, active: wonder_store.active_count,
+                          resolved: wonder_store.resolved_count, resolution_rate: wonder_store.resolution_rate.round(3),
+                          intensity: compute_intensity.round(3), domains: wonder_store.domain_stats }
+                log.debug("Curiosity stats active=#{stats[:active]} resolved=#{stats[:resolved]} intensity=#{stats[:intensity]}")
+                stats
               end
 
               def decay_wonders(hours_elapsed: 1.0, **)
@@ -109,7 +114,10 @@ module Legion
                                          .sort_by { |w| -Helpers::Wonder.score(w) }
                                          .first(max_wonders)
 
-                return { inquired: 0, reason: :no_explorable_wonders } if candidates.empty?
+                if candidates.empty?
+                  log.debug('Curiosity inquiry skipped reason=no_explorable_wonders')
+                  return { inquired: 0, reason: :no_explorable_wonders }
+                end
 
                 results = candidates.filter_map { |wonder| execute_self_inquiry(wonder) }
                 { inquired: results.size, results: results }

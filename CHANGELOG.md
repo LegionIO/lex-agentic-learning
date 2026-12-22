@@ -8,6 +8,7 @@
 - Report queue delay, run time, admission failures and learning decisions through native logging. Preserve host context and keep callback content out of lifecycle messages.
 - Request task tracking without chaining subtasks. Keep technical outcomes distinct from human learning.
 - Carry optional conversation and exchange identifiers across workers in native logging fields. Report fermentation and plasticity changes without copying user labels or content.
+- Log aggregate counts and rates for chrysalis, curiosity, habit and learning rate reports. Distinguish an empty inquiry from a repeated resolution.
 - Read `extensions.agentic.learning.curiosity.agenda_limit` when forming an agenda. The default remains five. A limit of zero returns an empty agenda and preserves every queued question.
 
 ### Fixed

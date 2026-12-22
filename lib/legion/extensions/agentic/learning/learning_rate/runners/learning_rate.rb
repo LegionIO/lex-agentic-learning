@@ -41,6 +41,7 @@ module Legion
               def current_rate(domain: :general, **)
                 rate = rate_model.rate_for(domain)
                 accuracy = rate_model.accuracy_for(domain)
+                log.debug("Current learning rate=#{rate.round(3)} accuracy=#{accuracy.round(3)}")
                 {
                   success:  true,
                   domain:   domain,
@@ -52,11 +53,13 @@ module Legion
 
               def fastest_domains(count: 5, **)
                 domains = rate_model.fastest_domains(count)
+                log.debug("Fastest learning domains requested=#{count} returned=#{domains.size}")
                 { success: true, domains: domains, count: domains.size }
               end
 
               def slowest_domains(count: 5, **)
                 domains = rate_model.slowest_domains(count)
+                log.debug("Slowest learning domains requested=#{count} returned=#{domains.size}")
                 { success: true, domains: domains, count: domains.size }
               end
 
@@ -68,7 +71,9 @@ module Legion
               end
 
               def learning_rate_stats(**)
-                { success: true, stats: rate_model.to_h }
+                stats = rate_model.to_h
+                log.debug("Learning rate stats domains=#{stats[:domain_count]} overall=#{stats[:overall_rate]} history=#{stats[:history_size]}")
+                { success: true, stats: stats }
               end
 
               private

@@ -97,9 +97,9 @@ stay in memory and do not survive process restart.
 The optional `conversation_id:` and `exchange_id:` keywords keep queue and worker
 logs correlated across threads. They enter native log fields only. The callback,
 IDs and human text stay out of task arguments. Native logging preserves the host's
-request context. Debug
-messages show admission depth, capacity, evidence counts and abstention
-decisions. Info messages report job start, queue delay and successful
+request context. Debug messages show admission depth, capacity, evidence counts
+and abstention decisions. Read-only reports include aggregate counts and rates.
+Info messages report job start, queue delay and successful
 completion, including elapsed milliseconds. Warnings identify refusals,
 expired turns, denied handoffs and failed results. Forecasts, strategy choices,
 curiosity updates, fermentation, plasticity and task outcomes report decisions without

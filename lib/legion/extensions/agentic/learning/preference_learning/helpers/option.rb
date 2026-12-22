@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 require 'securerandom'
+require 'legion/extensions/agentic/learning/settings'
+require 'legion/extensions/agentic/learning/preference_learning/helpers/constants'
+require 'legion/extensions/agentic/learning/preference_learning/helpers/scoring'
 
 module Legion
   module Extensions
@@ -12,44 +15,64 @@ module Legion
               attr_reader :id, :label, :domain, :created_at
               attr_accessor :preference_score, :wins, :losses, :times_seen
 
-              def initialize(label:, domain: :general)
+              def initialize(label:, domain: :general, **)
+                preferences = Legion::Extensions::Agentic::Learning.settings[:preference_learning]
+                Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Scoring.validate!(values: preferences)
                 @id               = SecureRandom.uuid
                 @label            = label
                 @domain           = domain
-                @preference_score = Constants::DEFAULT_PREFERENCE
+                @preference_score = preferences[:default_preference]
                 @wins             = 0
                 @losses           = 0
                 @times_seen       = 0
                 @created_at       = Time.now.utc
               end
 
-              def win!
-                @wins         += 1
-                @times_seen   += 1
-                @preference_score = clamp(@preference_score + Constants::WIN_BOOST)
+              def win!(**)
+                preferences = Legion::Extensions::Agentic::Learning.settings[:preference_learning]
+                Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Scoring.validate!(values: preferences)
+                record!(won: true, change: preferences[:win_boost], bounds: preferences[:preference_floor]..preferences[:preference_ceiling])
               end
 
-              def lose!
-                @losses       += 1
-                @times_seen   += 1
-                @preference_score = clamp(@preference_score - Constants::LOSS_PENALTY)
+              def lose!(**)
+                preferences = Legion::Extensions::Agentic::Learning.settings[:preference_learning]
+                Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Scoring.validate!(values: preferences)
+                record!(won: false, change: -preferences[:loss_penalty], bounds: preferences[:preference_floor]..preferences[:preference_ceiling])
               end
 
-              def win_rate
+              def record!(won:, change:, bounds:, **)
+                @preference_score = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Scoring.adjust(
+                  score: @preference_score, change: change, bounds: bounds
+                )
+                if won
+                  @wins += 1
+                else
+                  @losses += 1
+                end
+                @times_seen += 1
+                @preference_score
+              end
+
+              def win_rate(**)
                 total = @wins + @losses
                 return 0.0 if total.zero?
 
                 @wins.to_f / (total + 1)
               end
 
-              def preference_label
-                Constants::PREFERENCE_LABELS.each do |range, label|
-                  return label if range.cover?(@preference_score)
-                end
-                :neutral
+              def preference_label(**)
+                preferences = Legion::Extensions::Agentic::Learning.settings[:preference_learning]
+                Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Scoring.validate!(values: preferences)
+                # Labels use a normalized midpoint even with an asymmetric scale.
+                neutral = preferences[:default_preference]
+                span = @preference_score < neutral ? neutral - preferences[:preference_floor] : preferences[:preference_ceiling] - neutral
+                normalized = 0.5 + (@preference_score - neutral).fdiv(2 * span)
+                labels = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::Constants::PREFERENCE_LABELS
+                thresholds = preferences[:label_thresholds]
+                labels.fetch(labels.drop(1).count { |label| normalized >= thresholds[label] })
               end
 
-              def to_h
+              def to_h(**)
                 {
                   id:               @id,
                   label:            @label,
@@ -62,12 +85,6 @@ module Legion
                   preference_label: preference_label,
                   created_at:       @created_at
                 }
-              end
-
-              private
-
-              def clamp(value)
-                value.clamp(Constants::PREFERENCE_FLOOR, Constants::PREFERENCE_CEILING)
               end
             end
           end

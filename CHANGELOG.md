@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.1.15] - 2026-12-19
+
+### Dependencies
+- Require `legion-logging` 1.5.0 or later for native exception reporting in standalone and hosted use.
+- Require `legion-settings` 1.4.5 or later for nested defaults registration.
+
+### Added
+- `Legion::Extensions::Agentic::Learning::Runners::Forecast#forecast_follow_up` predicts a recurring human request from independent conversations. The local runner tracks correct and incorrect predictions without registering a public route or tool.
+- `Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::InitiativeAttempts.replay` connects an attempt to verification and subsequent human feedback. Each call uses only the supplied scope and history.
+- `Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::StrategyChoice.choose` ranks available actions from independent human decisions and returns the supporting receipt IDs. Sparse or ambiguous evidence makes the learner abstain.
+- `Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::PreferenceEngine#record_feedback` scores a single accepted or rejected action.
+
+### Changed
+- Apply `preference_learning.max_options` to both live registration and distinct replay choices. Read report limits, stability and label thresholds, and the decay interval from the same extension settings. Lower capacity leaves existing options intact.
+- Support `forecast.max_misses` and `forecast.min_consecutive` to adjust disagreement tolerance and recent corroboration. Keep the four-ID receipt format required by GAIA and Inference.
+- Configure independent forecast history, minimum support and initiative report retention under `extensions.agentic.learning`. Larger windows admit larger batches. Smaller windows preserve the default input budgets so duplicate filtering and receipt matching happen before selection. A forecast still cites at most four IDs.
+- Configure the delivery history, scaffold difficulty and lesson confidence under `outcome_listener`. Each delivery validates its settings before updating models.
+- Configure strategy replay with `strategy_window`, `min_wins` and `min_margin` under `extensions.agentic.learning.preference_learning`. The stateless helper defaults to 32 decisions, two wins and a 0.08 margin.
+- Read decay rates, neutral score, score bounds and feedback weights from `extensions.agentic.learning.preference_learning`. Existing defaults and explicit per-call decay rates are preserved.
+- Share the outcome lock, models and deduplication history through `OutcomeListener::Helpers::ListenerState` across runner and client calls.
+- Register defaults once under `extensions.agentic.learning` for both hosted and standalone clients. Use the active settings for each operation, including request overlays. The `forecast.input_limit` and `initiative_attempts.input_limit` settings control raw batch sizes independently of shorter retention windows.
+- Read publication settings from the extension and check the original event against the local Apollo visibility policy before writing.
+- The listener accepts task fields as keywords. Replayed attempts retain symbol keys across serialization.
+- Discover Apollo's local writer independently of the full client. A reference-only installation keeps the technical result without publishing a lesson.
+
+### Fixed
+- Validate the active preference values before updating scores and counters. One replay uses a consistent set of scoring values even if the host changes settings mid-call.
+- Honor `outcome_listener.enabled` for direct and subscription deliveries. Unreadable model settings leave the delivery unprocessed.
+- Use the native logger for Chrysalis and surface programming errors raised by the engine.
+- Pass original model, publication policy and Apollo I/O exceptions to `handle_exception` so warnings retain their real class and backtrace. Keep task payloads out of added metadata and results.
+- Retain the 0.1.13 terminal task checks, shared listener state and bounded delivery deduplication when running from a local checkout. Mark lessons as technical evidence. Send eligible lessons only to private local Apollo storage and skip publication when the policy cannot be read.
+
 ## [0.1.13] - 2026-10-29
 ### Fixed
 - Accept framework keyword/module outcome dispatch and reject unknown statuses or missing task attribution without updating learning models.

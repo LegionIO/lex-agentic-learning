@@ -9,6 +9,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::
       described_class.build(
         runner_class: 'Legion::Extensions::Http::Runners::Get',
         function:     'fetch',
+        status:       'task.completed',
         domain:       'http',
         success:      true,
         source_agent: 'agent-1'
@@ -19,6 +20,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::
       described_class.build(
         runner_class: 'Legion::Extensions::Consul::Runners::Kv',
         function:     'put',
+        status:       'task.failed',
         domain:       'consul',
         success:      false,
         source_agent: 'agent-2'
@@ -52,16 +54,26 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::
     it 'includes recorded_at timestamp' do
       expect(success_lesson[:recorded_at]).to be_a(Time)
     end
+
+    it 'builds lesson text for success' do
+      expect(success_lesson[:evidence]).to eq(:technical_execution)
+      expect(success_lesson[:lesson]).to include('completed without an exception')
+      expect(failure_lesson[:evidence]).to eq(:technical_execution)
+    end
+
+    it 'builds lesson text for failure' do
+      expect(failure_lesson[:lesson]).to include('failed')
+    end
   end
 
   describe '.build_situation' do
     it 'combines runner_class and function' do
-      result = described_class.build_situation('MyRunner', 'do_work')
+      result = described_class.build_situation(runner_class: 'MyRunner', function: 'do_work')
       expect(result).to eq('MyRunner#do_work')
     end
 
     it 'omits function when nil' do
-      result = described_class.build_situation('MyRunner', nil)
+      result = described_class.build_situation(runner_class: 'MyRunner', function: nil)
       expect(result).to eq('MyRunner')
     end
   end

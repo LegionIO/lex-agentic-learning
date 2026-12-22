@@ -1,11 +1,7 @@
 # frozen_string_literal: true
 
-require 'legion/extensions/agentic/learning/meta_learning/client'
-require 'legion/extensions/agentic/learning/scaffolding/client'
-require 'legion/extensions/agentic/learning/learning_rate/client'
-require 'legion/extensions/agentic/learning/outcome_listener/helpers/constants'
-require 'legion/extensions/agentic/learning/outcome_listener/helpers/domain_extractor'
-require 'legion/extensions/agentic/learning/outcome_listener/helpers/lesson_builder'
+require 'forwardable'
+require 'legion/extensions/agentic/learning/outcome_listener/helpers/listener_state'
 require 'legion/extensions/agentic/learning/outcome_listener/runners/outcome_listener'
 
 module Legion
@@ -14,43 +10,15 @@ module Legion
       module Learning
         module OutcomeListener
           class Client
-            include Runners::OutcomeListener
+            include Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::OutcomeListener
+            extend SingleForwardable
 
-            @outcome_mutex = Mutex.new
+            def_delegators Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState,
+                           :outcome_mutex, :meta_client, :scaffolding_client, :learning_rate_client, :domain_map, :processed_outcomes, :reset!
 
-            # rubocop:disable-next ThreadSafety/ClassInstanceVariable
-            class << self
-              attr_reader :outcome_mutex
-
-              def meta_client
-                @meta_client ||= Legion::Extensions::Agentic::Learning::MetaLearning::Client.new
-              end
-
-              def scaffolding_client
-                @scaffolding_client ||= Legion::Extensions::Agentic::Learning::Scaffolding::Client.new
-              end
-
-              def learning_rate_client
-                @learning_rate_client ||= Legion::Extensions::Agentic::Learning::LearningRate::Client.new
-              end
-
-              def domain_map
-                @domain_map ||= {}
-              end
-
-              def processed_outcomes
-                @processed_outcomes ||= {}
-              end
-
-              def reset!
-                outcome_mutex.synchronize do
-                  @meta_client = nil
-                  @scaffolding_client = nil
-                  @learning_rate_client = nil
-                  @domain_map = nil
-                  @processed_outcomes = nil
-                end
-              end
+            # The 0.1.13 standalone client accepts a positional task envelope.
+            def process_outcome(payload = {}, **fields)
+              super(**payload, **fields)
             end
           end
         end

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'legion/logging'
 require 'legion/extensions/agentic/learning/preference_learning/helpers/constants'
 require 'legion/extensions/agentic/learning/preference_learning/helpers/option'
 require 'legion/extensions/agentic/learning/preference_learning/helpers/preference_engine'
@@ -11,10 +12,11 @@ module Legion
       module Learning
         module PreferenceLearning
           class Client
-            include Runners::PreferenceLearning
+            include Legion::Logging::Helper
+            include Legion::Extensions::Agentic::Learning::PreferenceLearning::Runners::PreferenceLearning
 
             def initialize(**)
-              @preference_engine = Helpers::PreferenceEngine.new
+              @preference_engine = Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::PreferenceEngine.new
             end
 
             private

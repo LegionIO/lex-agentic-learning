@@ -1,5 +1,9 @@
 # frozen_string_literal: true
 
+require 'legion/logging'
+require 'legion/extensions/agentic/learning/chrysalis/helpers/constants'
+require 'legion/extensions/agentic/learning/chrysalis/helpers/metamorphosis_engine'
+
 module Legion
   module Extensions
     module Agentic
@@ -9,35 +13,22 @@ module Legion
             module CognitiveChrysalis
               extend self
 
-              def log
-                Legion::Logging
-              end
-
-              begin
-                include Legion::Extensions::Helpers::Lex
-              rescue StandardError => e
-                log.error "[cognitive_chrysalis] failed to include Helpers::Lex: #{e.class}: #{e.message}"
-              end
+              include Legion::Logging::Helper
 
               def create_chrysalis(chrysalis_type: :silk, content: '', engine: nil, **)
                 engine ||= default_engine
                 type = chrysalis_type.to_sym
-                unless Helpers::Constants::CHRYSALIS_TYPES.include?(type)
-                  return { success: false, reason: :invalid_type, valid_types: Helpers::Constants::CHRYSALIS_TYPES }
-                end
+                types = Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Constants::CHRYSALIS_TYPES
+                return { success: false, reason: :invalid_type, valid_types: types } unless types.include?(type)
 
                 log.debug "[cognitive_chrysalis] creating chrysalis type=#{type}"
                 engine.create_chrysalis(chrysalis_type: type, content: content)
-              rescue ArgumentError => e
-                { success: false, reason: e.message }
               end
 
               def create_cocoon(environment: 'default', temperature: 0.5, humidity: 0.5, engine: nil, **)
                 engine ||= default_engine
                 log.debug "[cognitive_chrysalis] creating cocoon environment=#{environment}"
                 engine.create_cocoon(environment: environment, temperature: temperature, humidity: humidity)
-              rescue ArgumentError => e
-                { success: false, reason: e.message }
               end
 
               def spin(chrysalis_id:, engine: nil, **)
@@ -46,8 +37,6 @@ module Legion
                 engine ||= default_engine
                 log.debug "[cognitive_chrysalis] spinning chrysalis=#{chrysalis_id}"
                 engine.spin(chrysalis_id: chrysalis_id)
-              rescue ArgumentError => e
-                { success: false, reason: e.message }
               end
 
               def enclose(chrysalis_id:, cocoon_id:, engine: nil, **)
@@ -57,8 +46,6 @@ module Legion
                 engine ||= default_engine
                 log.debug "[cognitive_chrysalis] enclosing chrysalis=#{chrysalis_id} in cocoon=#{cocoon_id}"
                 engine.enclose(chrysalis_id: chrysalis_id, cocoon_id: cocoon_id)
-              rescue ArgumentError => e
-                { success: false, reason: e.message }
               end
 
               def incubate(chrysalis_id:, engine: nil, **)
@@ -67,16 +54,12 @@ module Legion
                 engine ||= default_engine
                 log.debug "[cognitive_chrysalis] incubating chrysalis=#{chrysalis_id}"
                 engine.incubate(chrysalis_id: chrysalis_id)
-              rescue ArgumentError => e
-                { success: false, reason: e.message }
               end
 
               def incubate_all(engine: nil, **)
                 engine ||= default_engine
                 log.debug '[cognitive_chrysalis] incubating all eligible chrysalises'
                 engine.incubate_all!
-              rescue ArgumentError => e
-                { success: false, reason: e.message }
               end
 
               def emerge(chrysalis_id:, force: false, engine: nil, **)
@@ -89,8 +72,6 @@ module Legion
                 else
                   engine.natural_emerge(chrysalis_id: chrysalis_id)
                 end
-              rescue ArgumentError => e
-                { success: false, reason: e.message }
               end
 
               def disturb(cocoon_id:, force: 0.1, engine: nil, **)
@@ -99,30 +80,24 @@ module Legion
                 engine ||= default_engine
                 log.debug "[cognitive_chrysalis] disturbing cocoon=#{cocoon_id} force=#{force}"
                 engine.disturb_cocoon(cocoon_id: cocoon_id, force: force)
-              rescue ArgumentError => e
-                { success: false, reason: e.message }
               end
 
               def list_chrysalises(engine: nil, **)
                 engine ||= default_engine
                 all = engine.instance_variable_get(:@chrysalises) || {}
                 { success: true, chrysalises: all.values.map(&:to_h), count: all.size }
-              rescue ArgumentError => e
-                { success: false, reason: e.message }
               end
 
               def metamorphosis_status(engine: nil, **)
                 engine ||= default_engine
                 report = engine.metamorphosis_report
                 { success: true }.merge(report)
-              rescue ArgumentError => e
-                { success: false, reason: e.message }
               end
 
               private
 
               def default_engine
-                @default_engine ||= Helpers::MetamorphosisEngine.new
+                @default_engine ||= Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::MetamorphosisEngine.new
               end
             end
           end

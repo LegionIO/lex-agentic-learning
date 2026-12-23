@@ -263,6 +263,16 @@ RSpec.describe Legion::Extensions::Agentic::Learning::TurnJobs do
       ).once
     end
 
+    it 'reports a processed turn without new evidence as interpreted and keeps the receipt bounded' do
+      callback = -> { { success: true, status: :interpreted, content: 'private input', evidence: [] } }
+      expect(submit(operation: callback, conversation_id: 'thread-8', exchange_id: 'exchange-3')).to eq(success: true, status: :queued)
+      expect(queue.first.call).to eq(success: true, status: :interpreted)
+      expect(events.map(&:first)).to eq(%i[debug info info])
+      expect(events.last[2]).to include(status: :interpreted, task_id: 71, conv_id: 'thread-8', exchange_id: 'exchange-3')
+      expect(events.inspect).not_to include('private input', 'status=learned')
+      expect(releases).to be_empty
+    end
+
     it 'retains correlation on refusals and leaves absent fields to the caller context' do
       allow(Legion::Dispatch).to receive(:submit).and_return(false)
       submit(conversation_id: 'thread-22')
@@ -327,6 +337,15 @@ RSpec.describe Legion::Extensions::Agentic::Learning::TurnJobs do
   end
 
   it 'accepts only explicit learning receipts and known failures' do
+    invalid_flags = [false, nil, 1, 'true']
+    %i[learned interpreted].each do |status|
+      invalid_flags.each do |success|
+        submit(operation: -> { { success: success, status: status } })
+        expect(queue.last.call).to eq(success: false, status: :failed)
+      end
+      submit(operation: -> { { success: true, status: status.to_s } })
+      expect(queue.last.call).to eq(success: false, status: :failed)
+    end
     %i[stale deferred unavailable failed cancelled].each do |status|
       submit(operation: -> { { success: false, status: status, reason: 'private' } })
       expect(queue.last.call).to eq(success: false, status: status)

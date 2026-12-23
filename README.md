@@ -80,9 +80,13 @@ The job carries only a random operation ID. Runner requests task tracking and
 emits a completion or failure with subtask checks disabled. When the host tracks
 the task, its outcome observer can record technical execution evidence. That
 evidence does not count as a human observation or a preference.
-The caller receives `queued` on admission. Only a completed operation returning
-`{ success: true, status: :learned }` earns credit. The runner also accepts
-the failure statuses `stale`, `deferred`, `unavailable`, `failed` and `cancelled`.
+
+The caller receives `queued` on admission. A completed callback returns
+`{ success: true, status: :learned }` when it retained new partner evidence
+or `{ success: true, status: :interpreted }` when it processed the turn
+without retaining new evidence. Both complete the task. The runner returns
+only `success` and `status`. Failures require `success: false` and a status of
+`stale`, `deferred`, `unavailable`, `failed` or `cancelled`.
 
 Under `extensions.agentic.learning.turn_jobs`, `max_pending` defaults to 16
 queued and running turns together. Zero disables admission. `queue_timeout`

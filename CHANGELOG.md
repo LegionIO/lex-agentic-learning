@@ -3,6 +3,7 @@
 ## [0.1.16] - 2026-12-22
 
 ### Added
+- Return `:interpreted` for successfully processed turns that retained no new partner evidence. Reserve `:learned` for turns that retained new evidence.
 - Run deferred turn interpretation through Learning's local `Turns.interpret` runner. The host supplies a worker principal and a private callback. Dispatch sends only a random operation ID through Ingress.
 - Limit queued and running turns with `turn_jobs.max_pending` and expire waiting work with `turn_jobs.queue_timeout`. Cancel waiting callbacks on reset and release unused reservations on rejection.
 - Report queue delay, run time, admission failures and learning decisions through native logging. Preserve host context and keep callback content out of lifecycle messages.

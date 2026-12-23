@@ -16,6 +16,7 @@ module Legion
             def skip_routes(**) = [:interpret]
           end
 
+          SUCCESSES = %i[learned interpreted].freeze
           FAILURES = %i[stale deferred unavailable failed cancelled].freeze
           @registry = Concurrent::AtomicReference.new({ generation: Object.new, jobs: {}.freeze }.freeze)
 
@@ -231,8 +232,9 @@ module Legion
 
             def receipt(result)
               if result.is_a?(Hash)
-                return { success: true, status: :learned } if result[:success] == true && result[:status] == :learned
-                return { success: false, status: result[:status] } if result[:success] == false && FAILURES.include?(result[:status])
+                status = result[:status]
+                return { success: true, status: status } if result[:success] == true && SUCCESSES.include?(status)
+                return { success: false, status: status } if result[:success] == false && FAILURES.include?(status)
               end
 
               { success: false, status: :failed }

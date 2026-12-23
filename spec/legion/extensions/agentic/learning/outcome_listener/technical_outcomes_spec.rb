@@ -1,0 +1,171 @@
+# frozen_string_literal: true
+
+require 'spec_helper'
+require 'digest/sha2'
+require 'legion/extensions/agentic/learning/outcome_listener/client'
+
+RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '#technical_outcomes' do
+  include_context 'isolated learning settings'
+
+  subject(:client) { described_class.new }
+
+  let(:database) { Sequel.sqlite }
+  let(:source) { 'system:task_observer' }
+  let(:runner) { 'Legion::Extensions::Garden::Runners::Seeds' }
+  let(:receipt) { { source_agent: source, runner_class: runner, function: 'grow', status: 'task.failed', message_id: Digest::SHA256.hexdigest('first') } }
+  let(:timestamp) { Time.utc(2026, 1, 1) }
+  let(:observer) { learning.fetch(:outcome_listener) }
+
+  before do
+    described_class.reset!
+    stub_const('Legion::Apollo::Helpers::GaiaState', Module.new)
+    allow(Legion::Apollo::Helpers::GaiaState).to receive_messages(restricted?: false, protected_row?: false)
+    stub_const('Legion::Apollo::Local', Module.new)
+    allow(Legion::Apollo::Local).to receive(:started?).and_return(true)
+    allow(client).to receive(:local_data_connection).and_return(database)
+    database.create_table(:local_knowledge) do
+      primary_key :id
+      String :content
+      String :source_agent
+      String :source_channel
+      String :tags
+      String :created_at
+      String :expires_at
+      String :access_scope
+      String :identity_canonical_name
+      Integer :identity_principal_id
+      Integer :identity_id
+      TrueClass :is_inference, default: false
+      TrueClass :is_latest, default: true
+    end
+
+    store = Class.new(Sequel::Model(database)) do
+      set_dataset :local_knowledge
+
+      def self.on(database:, **)
+        raise 'read on a different database' unless db.equal?(database)
+
+        dataset.naked
+      end
+
+      dataset_module do
+        def active(now:, **)
+          where { expires_at > now }
+        end
+      end
+    end
+    stub_const('Legion::Data::Model::Local::Apollo::Knowledge', store)
+    allow(Legion::Apollo::Local).to receive(:ingest) do |**options|
+      row = options.slice(:content, :source_agent, :source_channel, :access_scope)
+      row.merge!(tags: Legion::JSON.dump(options[:tags]), created_at: timestamp.iso8601(3), expires_at: Time.utc(2099).iso8601(3))
+      id = Legion::Data::Model::Local::Apollo::Knowledge.insert(row)
+      { success: true, id: id }
+    end
+  end
+
+  after { database.disconnect }
+
+  it 'returns only projected execution fields in insertion order after the listener restarts' do
+    first = client.process_outcome(**receipt)
+    expect(first).to include(success: true, outcome: false, lesson_status: :stored)
+    described_class.reset!
+    second = Digest::SHA256.hexdigest('second')
+    client.process_outcome(**receipt, status: 'task.completed', message_id: second)
+
+    expected = { runner_class: runner, function: 'grow', at: timestamp.to_i }
+    expect(client.technical_outcomes).to eq(
+      success: true, invocation_count: 2,
+      outcomes: [expected.merge(id: receipt[:message_id], success: false), expected.merge(id: second, success: true)]
+    )
+    expect(Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::OutcomeListener).not_to respond_to(:technical_outcomes)
+  end
+
+  it 'deduplicates replays across restarts and keeps the first write timestamp' do
+    client.process_outcome(**receipt)
+    described_class.reset!
+    client.process_outcome(**receipt)
+    rows = Legion::Data::Model::Local::Apollo::Knowledge.order(:id).all
+    expect(rows.last[:content]).to eq(rows.first[:content])
+    rows.last.update(created_at: Time.utc(2026, 1, 9).iso8601(3))
+    expect(client.technical_outcomes).to include(invocation_count: 1, outcomes: [hash_including(at: timestamp.to_i)])
+  end
+
+  it 'rejects contradictory receipts instead of reporting a recovery' do
+    client.process_outcome(**receipt)
+    described_class.reset!
+    client.process_outcome(**receipt, status: 'task.completed')
+    expect(client.technical_outcomes).to include(success: false, reason: :conflicting_outcomes, invocation_count: 0, outcomes: [])
+  end
+
+  it 'does not promote untracked lessons, generated content or personal data to tracked evidence' do
+    [{ source_agent: 'second' }, { source_channel: 'dream' }, { generated: true }, { role: 'user' }, { gaia_private: true },
+     { input: 'personal text' }, { metadata: { source_channel: 'gaia' } }].each_with_index do |fields, index|
+      client.process_outcome(**receipt, **fields, message_id: Digest::SHA256.hexdigest(index.to_s))
+    end
+    client.process_outcome(**receipt.except(:message_id))
+    expect(client.technical_outcomes).to eq(success: true, outcomes: [], invocation_count: 0)
+  end
+
+  it 'limits after filtering ownership, expiration, scope, source and latest status' do
+    client.process_outcome(**receipt)
+    first = Legion::Data::Model::Local::Apollo::Knowledge.first.values.except(:id)
+    [{ identity_id: 7 }, { identity_principal_id: 8 }, { identity_canonical_name: 'other' }, { access_scope: 'global' },
+     { source_agent: 'other' }, { source_channel: 'dream' }, { is_latest: false }, { is_inference: true },
+     { expires_at: Time.utc(2000).iso8601(3) }].each do |fields|
+      Legion::Data::Model::Local::Apollo::Knowledge.insert(first.merge(content: 'invalid').merge(fields))
+    end
+
+    observer[:history_limit] = 1
+    expect(client.technical_outcomes).to include(success: true, outcomes: [hash_including(id: receipt[:message_id])])
+    newer = Digest::SHA256.hexdigest('newer')
+    client.process_outcome(**receipt, message_id: newer)
+    expect(client.technical_outcomes).to include(outcomes: [hash_including(id: newer)], invocation_count: 1)
+  end
+
+  it 'keeps malformed or restricted history distinct from an empty healthy read' do
+    client.process_outcome(**receipt)
+    allow(Legion::Apollo::Helpers::GaiaState).to receive(:protected_row?).and_return(true)
+    expect(client.technical_outcomes).to include(success: false, reason: :invalid_history)
+    allow(Legion::Apollo::Helpers::GaiaState).to receive(:protected_row?).and_return(false)
+    Legion::Data::Model::Local::Apollo::Knowledge.first.update(content: '{')
+    expect(client.technical_outcomes).to include(success: false, reason: :invalid_history, outcomes: [])
+  end
+
+  it 'marks failed or unacknowledged publication separately from successful model learning' do
+    allow(Legion::Apollo::Local).to receive(:ingest).and_return({ success: false }, nil, { success: true, mode: :deduplicated })
+    expect(client.process_outcome(**receipt)).to include(success: true, lesson_status: :unacknowledged)
+    expect(client.process_outcome(**receipt, message_id: 'legacy')).to include(success: true, lesson_status: :unacknowledged)
+    expect(client.process_outcome(**receipt, message_id: 'prior')).to include(success: true, lesson_status: :deduplicated)
+  end
+
+  it 'checks policy and provider availability before any query' do
+    expect(client).not_to receive(:local_data_connection)
+    observer[:enabled] = false
+    expect(client.technical_outcomes).to include(success: false, reason: :disabled)
+    observer[:enabled] = true
+    learning[:write_to_apollo] = false
+    expect(client.technical_outcomes).to include(success: false, reason: :disabled)
+    learning[:write_to_apollo] = true
+    hide_const('Legion::Data::Model::Local::Apollo::Knowledge')
+    expect(client.technical_outcomes).to include(success: false, reason: :unavailable)
+  end
+
+  it 'selects receipts only from the configured observer on every call' do
+    client.process_outcome(**receipt)
+    observer[:observer_source] = 'worker:second'
+    expect(client.technical_outcomes).to eq(success: true, outcomes: [], invocation_count: 0)
+    client.process_outcome(**receipt, source_agent: 'worker:second', status: 'task.completed')
+    expect(client.technical_outcomes).to include(outcomes: [hash_including(success: true)])
+    observer[:observer_source] = source
+    expect(client.technical_outcomes).to include(outcomes: [hash_including(success: false)])
+  end
+
+  it 'reports the original SQLite failure without converting programming mistakes into empty history' do
+    error = Sequel::PoolTimeout.new('busy')
+    allow(client).to receive(:local_data_connection).and_raise(error)
+    expect(client).to receive(:handle_exception).with(error, level: :warn, operation: :read_technical_outcomes)
+    expect(client.technical_outcomes).to include(success: false, reason: :storage_error)
+    allow(client).to receive(:local_data_connection).and_raise(NoMethodError)
+    expect { client.technical_outcomes }.to raise_error(NoMethodError)
+  end
+end

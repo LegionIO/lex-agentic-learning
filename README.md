@@ -5,7 +5,7 @@ Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bu
 ## Overview
 
 **Gem**: `lex-agentic-learning`
-**Version**: 0.1.16
+**Version**: 0.1.17
 **Namespace**: `Legion::Extensions::Agentic::Learning`
 
 ## Sub-Modules
@@ -30,16 +30,15 @@ Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bu
 
 ## Actors
 
-The submodules supply six actor classes. Hosts that use them must wire
-the nested actors explicitly. LegionIO's root extension discovery only scans
-the direct children of `actors/`.
+The submodules supply six actor classes. LegionIO discovers the bundled actors
+at boot. This package leaves generated remote subscriptions and MCP tools disabled.
 
 - `Learning::Curiosity::Actor::Decay` — every 300s, decays wonder salience
 - `Learning::EpistemicCuriosity::Actor::Decay` — every 300s, decays knowledge gaps
 - `Learning::Habit::Actor::Decay` — every 300s, prunes stale habits
 - `Legion::Extensions::Agentic::Learning::Hebbian::Actor::Decay` calls `update_hebbian` every 60 seconds.
 - `Legion::Extensions::Agentic::Learning::PreferenceLearning::Actor::Decay` decays scores every 300 seconds by default.
-- `Learning::OutcomeListener::Actor::OutcomeListener` handles terminal task notifications on a host-provided subscription and can write private lessons to local Apollo.
+- `Learning::OutcomeListener::Actor::OutcomeListener` selects the local task outcome runner. The host's task observer submits tracked completions and failures to Learning.
 
 ## Installation
 
@@ -294,6 +293,7 @@ listener changes model scores or delivery history.
 | --- | --- | --- |
 | `enabled` | true | Set to false to skip deliveries before updating models, delivery history or Apollo. |
 | `history_limit` | 1000 | Retain 1 to 1,000 recent agent and message ID pairs. A lower limit takes effect on the next delivery. |
+| `observer_source` | `system:task_observer` | Match the observer that issued the local task receipts. |
 | `default_difficulty` | 0.5 | Scaffold difficulty for tasks missing `complexity`. An explicit zero takes precedence. |
 | `success_confidence` | 0.7 | Lesson confidence for completed tasks. |
 | `failure_confidence` | 0.5 | Lesson confidence for failed tasks and task exceptions. |
@@ -309,6 +309,39 @@ preserves the technical outcome when the models have already been updated.
 If the listener cannot read its model settings, it returns
 `reason: :settings_unavailable` without processing the delivery. Programming
 errors propagate.
+
+### Read technical outcomes after a restart
+
+The host observer submits a receipt for a tracked task with a runner, function,
+terminal status, source and SHA-256 message ID. Learning keeps that ID on the
+local Apollo lesson. Apollo timestamps the first write and deduplicates matching
+content across restarts. Producers must preserve the ID on retries. An ordinary
+standalone lesson, an untracked timer or a generated narrative supplies no receipt.
+
+```ruby
+require 'legion/extensions/agentic/learning/outcome_listener/client'
+
+client = Legion::Extensions::Agentic::Learning::OutcomeListener::Client.new
+history = client.technical_outcomes
+history[:outcomes].each do |row|
+  puts row.values_at(:runner_class, :function, :success, :at).inspect
+end
+```
+
+This client-only read requires a started local Apollo store with its named
+Knowledge model. It reads the current SQLite database and configured observer,
+never another installation or the shared database. It selects up to
+`outcome_listener.history_limit` recent rows, removes replayed IDs and returns
+the rows in insertion order. Each includes `id`, `runner_class`, `function`,
+boolean `success` and `at` in UTC epoch seconds. `invocation_count` counts the
+retained receipts. An empty successful read means no evidence. A disabled policy,
+missing store, failed read or inconsistent history returns `success: false` and
+a reason. Mind Growth can use this history for a technical check. It supplies
+no human preference, consent or grade of usefulness.
+
+For eligible lessons, `process_outcome` reports `lesson_status` as `stored`,
+`deduplicated`, `unavailable` or `unacknowledged`. The existing model-update
+result and standalone positional call remain unchanged.
 
 ## Private initiative feedback
 

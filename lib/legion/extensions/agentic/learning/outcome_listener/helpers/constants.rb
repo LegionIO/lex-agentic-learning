@@ -11,6 +11,9 @@ module Legion
               FAILED_STATUS = 'task.failed'
               EXCEPTION_STATUS = 'task.exception'
               TERMINAL_STATUSES = [COMPLETED_STATUS, FAILED_STATUS, EXCEPTION_STATUS].freeze
+              TECHNICAL_CHANNEL = 'task_outcome'
+              RECEIPT_ID = /\A[0-9a-f]{64}\z/
+              OBSERVER_FIELDS = %i[runner_class function status source_agent message_id].freeze
             end
           end
         end

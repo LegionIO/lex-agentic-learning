@@ -18,7 +18,8 @@ module Legion
             forecast:            { max_episodes: 256, min_support: 3, input_limit: 256, max_misses: 1, min_consecutive: 2 },
             initiative_attempts: { report_limit: 128, input_limit: 128 },
             outcome_listener:    {
-              enabled: true, history_limit: 1000, default_difficulty: 0.5, success_confidence: 0.7, failure_confidence: 0.5
+              enabled: true, history_limit: 1000, default_difficulty: 0.5, success_confidence: 0.7, failure_confidence: 0.5,
+              observer_source: 'system:task_observer'
             },
             preference_learning: {
               max_options: 200, report_limit: 5, comparison_limit: 10, stability_threshold: 0.1,

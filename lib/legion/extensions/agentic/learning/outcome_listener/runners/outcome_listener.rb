@@ -45,11 +45,13 @@ module Legion
                 end
 
                 if result[:success] && learning[:write_to_apollo] == true
-                  add_lesson(result, payload, confidence: result[:outcome] ? completed : failed, threshold: learning[:min_lesson_severity])
+                  add_lesson(result, payload, confidence: result[:outcome] ? completed : failed, threshold: learning[:min_lesson_severity],
+                                              observer: listener[:observer_source])
                 end
                 duration_ms = ((::Process.clock_gettime(::Process::CLOCK_MONOTONIC) - started) * 1000).round(2)
                 if result[:success]
-                  log.info("Outcome learned task_success=#{result[:outcome]} lesson_prepared=#{result[:updates].key?(:lesson)} duration_ms=#{duration_ms}")
+                  log.info("Outcome learned task_success=#{result[:outcome]} lesson_prepared=#{result[:updates].key?(:lesson)} " \
+                           "lesson_status=#{result[:lesson_status] || :skipped} duration_ms=#{duration_ms}")
                 else
                   log.warn("Outcome update failed reason=model_update duration_ms=#{duration_ms}")
                 end
@@ -119,7 +121,7 @@ module Legion
                   domain: domain, outcome: success, evidence: :technical_execution, updates: updates }
               end
 
-              def add_lesson(result, payload, confidence:, threshold:)
+              def add_lesson(result, payload, confidence:, threshold:, observer:)
                 return unless threshold.is_a?(Numeric) && threshold.real? && threshold.finite? && threshold.between?(0.0, 1.0)
                 return if confidence < threshold
 
@@ -133,11 +135,38 @@ module Legion
                 )
 
                 result[:updates][:lesson] = lesson
+                result[:lesson_status] = :unavailable
                 # Standalone GAIA can load only the optional local writer. A
                 # reference-only install has the namespace but cannot ingest.
                 return unless defined?(Legion::Apollo::Local) && Legion::Apollo::Local.respond_to?(:ingest)
 
-                write_apollo_lesson(writer: Legion::Apollo::Local, lesson: lesson, source_agent: source)
+                if observer_receipt?(payload: payload, source: observer)
+                  # Apollo stamps the first write. Omitting the wall clock from this
+                  # content lets its deduplication survive process restarts.
+                  lesson = lesson.except(:recorded_at).merge(event_id: payload.fetch(:message_id))
+                end
+                response = write_apollo_lesson(writer: Legion::Apollo::Local, lesson: lesson, source_agent: source)
+                result[:lesson_status] = lesson_status(response: response)
+                return unless result[:lesson_status] == :unacknowledged
+
+                log.warn("Outcome lesson unacknowledged runner=#{payload[:runner_class]} function=#{payload[:function]}")
+              end
+
+              def lesson_status(response:)
+                return :unacknowledged unless response.is_a?(Hash) && response[:success] == true
+                return :deduplicated if response[:mode] == :deduplicated
+
+                response[:id].is_a?(Integer) && response[:id].positive? ? :stored : :unacknowledged
+              end
+
+              # TaskOutcomeObserver emits this projection only for a tracked
+              # execution. Broader standalone envelopes remain ordinary lessons.
+              def observer_receipt?(payload:, source:)
+                return false unless payload[:source_agent] == source
+                return false unless (payload.keys - Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::OBSERVER_FIELDS).empty?
+
+                id = payload[:message_id]
+                id.is_a?(String) && id.ascii_only? && id.match?(Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::RECEIPT_ID)
               end
 
               def private_outcome?(payload)
@@ -198,10 +227,12 @@ module Legion
               end
 
               def write_apollo_lesson(writer:, lesson:, source_agent:)
+                channel = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::TECHNICAL_CHANNEL if lesson[:event_id]
                 writer.ingest(
                   content:                 json_dump(lesson),
                   tags:                    ['task_outcome', lesson[:domain]].compact,
                   source_agent:            source_agent,
+                  source_channel:          channel,
                   scope:                   :local,
                   access_scope:            'private',
                   content_type:            'task_outcome_lesson',
@@ -212,6 +243,7 @@ module Legion
                 )
               rescue IOError, SystemCallError => e
                 handle_exception(e, level: :warn, operation: :outcome_apollo_ingest)
+                nil
               end
             end
           end

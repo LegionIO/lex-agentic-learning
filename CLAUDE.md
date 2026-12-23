@@ -46,6 +46,6 @@ The optional nested `OutcomeListener` subscription requires a host binding and c
 | `legion-crypt` >= 1.4.9 | Encryption/Vault |
 | `legion-data` >= 1.4.17 | DB persistence |
 | `legion-json` >= 1.2.1 | JSON serialization |
-| `legion-logging` >= 1.5.0 | Logging |
+| `legion-logging` >= 1.5.6 | Turn job logging with conversation and exchange IDs |
 | `legion-settings` >= 1.4.5 | Settings |
 | `legion-transport` >= 1.3.9 | AMQP |

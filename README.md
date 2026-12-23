@@ -76,7 +76,7 @@ Submission can still return `full` or `rejected`. A standalone client gets
 Dispatch queues work on the same node. Ingress checks the supplied worker's
 permission to execute `runners/agentic/learning/runners/turns/interpret`.
 The job carries only a random operation ID. Runner requests task tracking and
-emits a completion or failure with subtask checks disabled. When the host tracks
+reports the outcome with subtask checks disabled. When the host tracks
 the task, its outcome observer can record technical execution evidence. That
 evidence does not count as a human observation or a preference.
 
@@ -86,6 +86,13 @@ or `{ success: true, status: :interpreted }` when it processed the turn
 without retaining new evidence. Both complete the task. The runner returns
 only `success` and `status`. Failures require `success: false` and a status of
 `stale`, `deferred`, `unavailable`, `failed` or `cancelled`.
+
+In a matching host task, stale work, queue expiry during admission and
+interpretations explicitly deferred as ineligible return `task.skipped`.
+Cancellation returns `task.cancelled`. Neither teaches a technical failure.
+Other deferred results can signal a storage problem and remain visible as
+failed attempts.
+Standalone calls keep their original symbolic statuses.
 
 Under `extensions.agentic.learning.turn_jobs`, `max_pending` defaults to 16
 queued and running turns together. Zero disables admission. `queue_timeout`

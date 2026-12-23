@@ -72,12 +72,12 @@ module Legion
 
             def interpret(operation_id:, task_id: nil, **)
               job = registry.get[:jobs][operation_id]
-              return decline(:stale) unless job && job[:worker].get.equal?(Thread.current)
+              return decline(:stale, task_id: task_id) unless job && job[:worker].get.equal?(Thread.current)
 
               pair = job[:callbacks].get_and_set(nil)
-              return decline(:stale, **job[:context]) unless pair
-              return decline(:cancelled, **job[:context]) unless current?(operation_id, job)
-              return decline(:deferred, reason: :expired, **job[:context]) if expired?(job)
+              return decline(:stale, task_id: task_id, **job[:context]) unless pair
+              return decline(:cancelled, task_id: task_id, **job[:context]) unless current?(operation_id, job)
+              return decline(:deferred, reason: :expired, task_id: task_id, **job[:context]) if expired?(job)
 
               started = true
               execute(operation_id, job, pair.first, task_id)
@@ -96,9 +96,23 @@ module Legion
               value.dup.freeze if value.is_a?(String) && value.valid_encoding? && !value.empty?
             end
 
-            def decline(status, reason: status, **context)
+            def decline(status, reason: status, task_id: nil, **context)
               log.warn("Turn declined reason=#{reason} pending=#{registry.get[:jobs].size}", reason: reason, **context)
-              { success: false, status: status }
+              task_receipt(result: { success: false, status: status }, task_id: task_id, reason: reason)
+            end
+
+            # Only the host knows whether a task is being tracked. A callback's
+            # deferred result can mean a storage failure. Only the queue can
+            # identify an expired operation that never started.
+            def task_receipt(result:, task_id:, reason:, **)
+              return result unless %i[stale cancelled expired ineligible].include?(reason)
+              return result unless task_id && defined?(Legion::Context.current_task_context)
+
+              task = Legion::Context.current_task_context
+              return result unless task && task[:task_id] == task_id && task[:function].to_s == 'interpret'
+              return result unless task[:runner_class] == Legion::Extensions::Agentic::Learning::Runners::Turns.name
+
+              { success: false, status: reason == :cancelled ? 'task.cancelled' : 'task.skipped' }
             end
 
             def execute(id, job, operation, task_id)
@@ -108,6 +122,8 @@ module Legion
               log.info("Turn started task_id=#{task_id || 'untracked'} queue_ms=#{queue_ms}", task_id: task_id, queue_ms: queue_ms, **job[:context])
               result = operation.call
               outcome = current?(id, job) ? receipt(result) : { success: false, status: :cancelled }
+              reason = outcome[:status] == :deferred && result[:reason] == :ineligible ? :ineligible : outcome[:status]
+              task_receipt(result: outcome, task_id: task_id, reason: reason)
             ensure
               duration_ms = ((::Process.clock_gettime(::Process::CLOCK_MONOTONIC) - started) * 1000).round(2)
               status = outcome&.fetch(:status) || :failed

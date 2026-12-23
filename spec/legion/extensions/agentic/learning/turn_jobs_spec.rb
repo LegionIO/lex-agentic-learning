@@ -110,6 +110,59 @@ RSpec.describe Legion::Extensions::Agentic::Learning::TurnJobs do
     expect(calls.size).to eq(1)
   end
 
+  context 'when the host tracks the current interpretation' do
+    let(:task) { { task_id: 71, runner_class: runner.name, function: 'interpret' } }
+
+    before do
+      stub_const('Legion::Context', Module.new)
+      allow(Legion::Context).to receive(:current_task_context).and_return(task)
+    end
+
+    it 'separates stale and cancelled work from failed attempts' do
+      { stale: 'task.skipped', cancelled: 'task.cancelled', failed: :failed, deferred: :deferred, unavailable: :unavailable }.each do |input, status|
+        submit(operation: -> { { success: false, status: input, reason: :expired, details: 'not a trusted disposition' } })
+        expect(queue.last.call).to eq(success: false, status: status)
+      end
+      expect(runner.interpret(operation_id: 'f' * 64, task_id: 71)).to eq(success: false, status: 'task.skipped')
+      expect(runner.interpret(operation_id: 'invalid', task_id: 71)).to eq(success: false, status: :stale)
+    end
+
+    it 'skips a screened interpretation without concealing storage or provider failures' do
+      submit(operation: -> { { success: false, status: :deferred, reason: :ineligible } })
+      expect(queue.last.call).to eq(success: false, status: 'task.skipped')
+      submit(operation: -> { { success: false, status: :deferred, reason: :storage_error } })
+      expect(queue.last.call).to eq(success: false, status: :deferred)
+      submit(operation: -> { { success: false, status: :failed, reason: :ineligible } })
+      expect(queue.last.call).to eq(success: false, status: :failed)
+      allow(Legion::Context).to receive(:current_task_context).and_return(nil)
+      submit(operation: -> { { success: false, status: :deferred, reason: :ineligible } })
+      expect(queue.last.call).to eq(success: false, status: :deferred)
+    end
+
+    it 'skips a callback whose deadline passed during ingress and releases it once' do
+      learning[:turn_jobs][:queue_timeout] = 1
+      now = 10.0
+      allow(Process).to receive(:clock_gettime).and_call_original
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { now }
+      allow(Legion::Ingress).to receive(:run) do |payload:, **|
+        now += 2
+        runner.interpret(**payload.fetch(:args), task_id: 71)
+      end
+      submit
+      expect(queue.last.call).to eq(success: false, status: 'task.skipped')
+      expect(calls).to be_empty
+      expect(releases).to eq([:unused])
+    end
+
+    it 'keeps the standalone result when the task, runner or operation differs' do
+      [nil, task.merge(task_id: 72), task.merge(runner_class: 'Other'), task.merge(function: 'other')].each do |current|
+        allow(Legion::Context).to receive(:current_task_context).and_return(current)
+        submit(operation: -> { { success: false, status: :stale } })
+        expect(queue.last.call).to eq(success: false, status: :stale)
+      end
+    end
+  end
+
   it 'releases a refused dispatch and a worker denied at Ingress once each' do
     allow(Legion::Dispatch).to receive(:submit).and_return(false)
     expect(submit).to eq(success: false, status: :rejected)

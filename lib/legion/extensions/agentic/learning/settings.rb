@@ -19,7 +19,7 @@ module Legion
             initiative_attempts: { report_limit: 128, input_limit: 128 },
             outcome_listener:    {
               enabled: true, history_limit: 1000, default_difficulty: 0.5, success_confidence: 0.7, failure_confidence: 0.5,
-              observer_source: 'system:task_observer'
+              observer_source: 'system:task_observer', history_scan_limit: 4096
             },
             preference_learning: {
               max_options: 200, report_limit: 5, comparison_limit: 10, stability_threshold: 0.1,

@@ -300,6 +300,7 @@ listener changes model scores or delivery history.
 | --- | --- | --- |
 | `enabled` | true | Set to false to skip deliveries before updating models, delivery history or Apollo. |
 | `history_limit` | 1000 | Retain 1 to 1,000 recent agent and message ID pairs. A lower limit takes effect on the next delivery. |
+| `history_scan_limit` | 4096 | Maximum recent scoped rows inspected by a filtered read. Use an integer at least as large as `history_limit`. |
 | `observer_source` | `system:task_observer` | Match the observer that issued the local task receipts. |
 | `default_difficulty` | 0.5 | Scaffold difficulty for tasks missing `complexity`. An explicit zero takes precedence. |
 | `success_confidence` | 0.7 | Lesson confidence for completed tasks. |
@@ -345,6 +346,21 @@ retained receipts. An empty successful read means no evidence. A disabled policy
 missing store, failed read or inconsistent history returns `success: false` and
 a reason. Mind Growth can use this history for a technical check. It supplies
 no human preference, consent or grade of usefulness.
+
+To keep a monitor's own receipts from displacing the work it measures,
+pass exact runner and function pairs to the local client.
+
+```ruby
+history = client.technical_outcomes(
+  exclude_operations: [['Legion::Extensions::Garden::Runners::Monitor', 'review']]
+)
+```
+
+The filtered read considers the newest `history_scan_limit` eligible rows
+from the configured observer. It excludes the requested operations before
+applying `history_limit`. A leading `::` on a runner name is optional.
+Older rows outside that scan stay outside the result, even if every recent
+receipt was excluded. The default read and stored receipts are unchanged.
 
 For eligible lessons, `process_outcome` reports `lesson_status` as `stored`,
 `deduplicated`, `unavailable` or `unacknowledged`. The existing model-update

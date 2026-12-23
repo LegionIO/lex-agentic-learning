@@ -90,6 +90,68 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
     expect(client.technical_outcomes).to include(invocation_count: 1, outcomes: [hash_including(at: timestamp.to_i)])
   end
 
+  describe 'operation exclusions' do
+    let(:reviewer) { 'Legion::Extensions::Garden::Runners::Monitor' }
+    let(:excluded) { [[reviewer, :review], ["::#{reviewer}", 'check']] }
+
+    def record(index:, operation:, method:)
+      message = Digest::SHA256.hexdigest("receipt-#{index}")
+      client.process_outcome(**receipt, runner_class: operation, function: method, message_id: message)
+      message
+    end
+
+    it 'keeps the latest matching work across restart when later diagnostics fill the raw window' do
+      observer[:history_limit] = 2
+      record(index: 0, operation: runner, method: 'earlier')
+      work = record(index: 1, operation: runner, method: 'review')
+      other = record(index: 2, operation: reviewer, method: 'test')
+      check = record(index: 3, operation: reviewer, method: 'check')
+      review = record(index: 4, operation: "::#{reviewer}", method: 'review')
+      described_class.reset!
+
+      filtered = client.technical_outcomes(exclude_operations: excluded)
+      expect(filtered).to include(success: true, invocation_count: 2)
+      expect(filtered[:outcomes].map { |row| row[:id] }).to eq [work, other]
+      generic = client.technical_outcomes
+      expect(generic[:outcomes].map { |row| row[:id] }).to eq [check, review]
+      expect(client.technical_outcomes(exclude_operations: [])).to eq(generic)
+      expect(Legion::Data::Model::Local::Apollo::Knowledge.count).to eq 5
+    end
+
+    it 'never treats a malformed row as an excluded diagnostic' do
+      client.process_outcome(**receipt)
+      Legion::Data::Model::Local::Apollo::Knowledge.first.update(content: '{')
+      expect(client.technical_outcomes(exclude_operations: excluded)).to include(success: false, reason: :invalid_history)
+    end
+
+    it 'preserves conflicting receipt detection after excluding a later review' do
+      observer[:history_limit] = 2
+      client.process_outcome(**receipt)
+      described_class.reset!
+      client.process_outcome(**receipt, status: 'task.completed')
+      record(index: 3, operation: reviewer, method: 'review')
+      expect(client.technical_outcomes(exclude_operations: excluded)).to include(success: false, reason: :conflicting_outcomes)
+    end
+
+    it 'limits source work when a long run of diagnostics has no eligible rows' do
+      observer.merge!(history_limit: 1, history_scan_limit: 2)
+      client.process_outcome(**receipt)
+      2.times { |i| record(index: i, operation: reviewer, method: 'check') }
+      expect(client.technical_outcomes(exclude_operations: excluded)).to eq(success: true, outcomes: [], invocation_count: 0)
+      observer[:history_scan_limit] = 3
+      expect(client.technical_outcomes(exclude_operations: excluded)).to include(invocation_count: 1)
+    end
+
+    it 'rejects malformed pairs or an invalid scan limit before reading' do
+      expect(client).not_to receive(:local_data_connection)
+      [nil, 'review', ['review'], [[reviewer]], [['', :review]], [[reviewer, true]], [[reviewer, 'bad op']]].each do |invalid|
+        expect { client.technical_outcomes(exclude_operations: invalid) }.to raise_error(ArgumentError, /exclude_operations/)
+      end
+      observer[:history_scan_limit] = 0
+      expect { client.technical_outcomes(exclude_operations: excluded) }.to raise_error(ArgumentError, /history_scan_limit/)
+    end
+  end
+
   it 'rejects contradictory receipts instead of reporting a recovery' do
     client.process_outcome(**receipt)
     described_class.reset!
@@ -117,6 +179,8 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
 
     observer[:history_limit] = 1
     expect(client.technical_outcomes).to include(success: true, outcomes: [hash_including(id: receipt[:message_id])])
+    observer[:history_scan_limit] = 1
+    expect(client.technical_outcomes(exclude_operations: [[runner, :review]])).to include(outcomes: [hash_including(id: receipt[:message_id])])
     newer = Digest::SHA256.hexdigest('newer')
     client.process_outcome(**receipt, message_id: newer)
     expect(client.technical_outcomes).to include(outcomes: [hash_including(id: newer)], invocation_count: 1)

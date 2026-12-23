@@ -27,7 +27,7 @@ module Legion
 
             # This read belongs to the local client, never to a runner or tool.
             # A technical result says nothing about the partner's preferences.
-            def technical_outcomes(**)
+            def technical_outcomes(exclude_operations: [], **)
               learning = Legion::Extensions::Agentic::Learning.settings
               policy = learning[:outcome_listener]
               raise ArgumentError, 'outcome_listener must be a hash' unless policy.is_a?(Hash)
@@ -41,6 +41,13 @@ module Legion
 
               limit = policy.fetch(:history_limit)
               validate_delivery!(limit: limit)
+              excluded = excluded_situations(operations: exclude_operations)
+              unless excluded.empty?
+                scan_limit = policy.fetch(:history_scan_limit)
+                unless scan_limit.is_a?(Integer) && scan_limit >= limit
+                  raise ArgumentError, 'outcome_listener.history_scan_limit must be an integer at least as large as history_limit'
+                end
+              end
 
               # Apollo is optional. Its local adapter defines this model only
               # after migrating and opening the installation's SQLite store.
@@ -53,14 +60,35 @@ module Legion
                           .where(source_channel: channel, source_agent: source, access_scope: 'private', is_inference: false,
                                  is_latest: true, identity_principal_id: nil, identity_id: nil, identity_canonical_name: nil)
                           .select(:content, :created_at, :access_scope, :tags, :source_channel)
-                          .order(Sequel.desc(:id)).limit(limit).all
-              read_outcomes(rows: rows, source: source)
+                          .order(Sequel.desc(:id))
+              unless excluded.empty?
+                # Bound the newest eligible source rows even if each one is a
+                # diagnostic. Keep invalid JSON for the normal decoder.
+                payload = Sequel.case({ Sequel.function(:json_valid, :content) => :content }, '{}')
+                situation = Sequel.function(:coalesce, Sequel.function(:json_extract, payload, '$.situation'), '')
+                rows = rows.select_append(:id).limit(scan_limit).from_self.exclude(situation => excluded).order(Sequel.desc(:id))
+              end
+              read_outcomes(rows: rows.limit(limit).all, source: source)
             rescue Sequel::DatabaseError, Sequel::PoolTimeout, IOError, SystemCallError => e
               handle_exception(e, level: :warn, operation: :read_technical_outcomes)
               unavailable_outcomes(reason: :storage_error)
             end
 
             private
+
+            def excluded_situations(operations:)
+              raise ArgumentError, 'exclude_operations must be an array of runner and function pairs' unless operations.is_a?(Array)
+
+              operations.flat_map do |pair|
+                unless pair.is_a?(Array) && pair.size == 2 && pair.first.is_a?(String) && (pair.last.is_a?(String) || pair.last.is_a?(Symbol)) &&
+                       valid_task_context?({ runner_class: pair.first, function: pair.last })
+                  raise ArgumentError, 'exclude_operations must contain valid runner and function pairs'
+                end
+
+                name = "#{pair.first.delete_prefix('::')}##{pair.last}"
+                [name, "::#{name}"]
+              end.uniq
+            end
 
             def read_outcomes(rows:, source:)
               events = {}

@@ -343,6 +343,13 @@ For eligible lessons, `process_outcome` reports `lesson_status` as `stored`,
 `deduplicated`, `unavailable` or `unacknowledged`. The existing model-update
 result and standalone positional call remain unchanged.
 
+When the local writer cannot acknowledge a tracked receipt, redelivery of the
+same receipt can retry just its write while it remains in the bounded listener
+history. The response still reports `skipped: true` for the duplicate model
+update and includes `lesson_status` for the retried publication. A newer
+opposite result for the same operation prevents a stale retry. Learning
+starts no background retry worker.
+
 ## Private initiative feedback
 
 Require `legion/extensions/agentic/learning/outcome_listener/helpers/initiative_attempts`

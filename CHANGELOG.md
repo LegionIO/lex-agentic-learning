@@ -7,6 +7,7 @@
 - Read a bounded local history through `Legion::Extensions::Agentic::Learning::OutcomeListener::Client#technical_outcomes`. Only tracked task observations contribute. Mind Growth can use these records to check whether repeated failures have recovered.
 
 ### Fixed
+- Retry an unacknowledged local lesson on redelivery of the same tracked receipt. Keep one model update and ignore older failures after recovery.
 - Distinguish a prepared lesson from an acknowledged write. A missing provider, rejected write or unreadable history no longer looks like evidence of success.
 
 ## [0.1.16] - 2026-12-22

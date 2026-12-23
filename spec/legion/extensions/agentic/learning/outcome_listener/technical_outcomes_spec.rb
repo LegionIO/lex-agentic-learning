@@ -138,6 +138,59 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
     expect(client.process_outcome(**receipt, message_id: 'prior')).to include(success: true, lesson_status: :deduplicated)
   end
 
+  it 'retries only the unacknowledged write on exact redelivery, without repeating model learning' do
+    allow(Legion::Apollo::Local).to receive(:ingest).and_return({ success: false }, nil, { success: true, id: 91 })
+    expect(client.process_outcome(**receipt)).to include(lesson_status: :unacknowledged)
+    expect(described_class.new.process_outcome(**receipt)).to include(skipped: true, lesson_status: :unacknowledged)
+    retry_result = client.process_outcome(**receipt)
+    expect(retry_result).to include(success: true, skipped: true, reason: :duplicate_outcome, outcome: false, lesson_status: :stored)
+    expect(retry_result).not_to have_key(:updates)
+    expect(client.process_outcome(**receipt)).not_to have_key(:lesson_status)
+    expect(Legion::Apollo::Local).to have_received(:ingest).exactly(3).times
+    expect(described_class.meta_client.meta_learning_stats[:episode_count]).to eq(1)
+  end
+
+  it 'rejects an altered redelivery and a stale failure after a newer recovery' do
+    allow(Legion::Apollo::Local).to receive(:ingest).and_return(nil, { success: true, id: 13 })
+    expect(client.process_outcome(**receipt)).to include(lesson_status: :unacknowledged)
+    [{ status: 'task.completed' }, { status: 'task.exception' }, { function: 'changed' }, { runner_class: 'Other' },
+     { generated: true }, { gaia_private: true }, { input: 'other' }].each do |fields|
+      expect(client.process_outcome(**receipt, **fields)).not_to have_key(:lesson_status)
+    end
+    expect(client.process_outcome(**receipt, status: 'task.completed', message_id: Digest::SHA256.hexdigest('second'))).to include(lesson_status: :stored)
+    expect(client.process_outcome(**receipt)).not_to have_key(:lesson_status)
+    expect(Legion::Apollo::Local).to have_received(:ingest).twice
+    expect(described_class.meta_client.meta_learning_stats[:episode_count]).to eq(2)
+  end
+
+  it 'claims a pending write before calling Apollo and leaves the models available during publication' do
+    writer = Legion::Apollo::Local
+    allow(writer).to receive(:ingest).and_return(nil)
+    expect(client.process_outcome(**receipt)).to include(lesson_status: :unacknowledged)
+    expect(writer).to receive(:ingest).once do
+      expect(described_class.outcome_mutex.owned?).to be(false)
+      duplicate = described_class.new.process_outcome(**receipt)
+      expect(duplicate).to include(reason: :duplicate_outcome)
+      expect(duplicate).not_to have_key(:lesson_status)
+      { success: true, mode: :deduplicated }
+    end
+    expect(client.process_outcome(**receipt)).to include(lesson_status: :deduplicated)
+    expect(client.process_outcome(**receipt)).not_to have_key(:lesson_status)
+    expect(described_class.meta_client.meta_learning_stats[:episode_count]).to eq(1)
+  end
+
+  it 'recovers independent failures after a temporary outage and checks the current publication policy' do
+    first = receipt
+    second = receipt.merge(message_id: Digest::SHA256.hexdigest('second'))
+    allow(Legion::Apollo::Local).to receive(:ingest).and_return(nil, nil, { success: true, id: 13 }, { success: true, id: 14 })
+    [first, second].each { |event| expect(client.process_outcome(**event)).to include(lesson_status: :unacknowledged) }
+    observer[:enabled] = false
+    expect(client.process_outcome(**first)).to include(reason: :disabled)
+    observer[:enabled] = true
+    [first, second].each { |event| expect(client.process_outcome(**event)).to include(lesson_status: :stored) }
+    expect(described_class.meta_client.meta_learning_stats[:episode_count]).to eq(2)
+  end
+
   it 'checks policy and provider availability before any query' do
     expect(client).not_to receive(:local_data_connection)
     observer[:enabled] = false

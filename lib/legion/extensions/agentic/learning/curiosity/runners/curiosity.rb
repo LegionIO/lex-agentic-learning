@@ -136,10 +136,11 @@ module Legion
                 domain    = wonder[:domain]
 
                 # Mark as being explored (increments attempts, sets cooldown)
-                wonder_store.update(wonder_id, attempts: wonder[:attempts] + 1, last_explored_at: Time.now.utc)
-                log.debug("Curiosity inquiry started attempt=#{wonder[:attempts] + 1}")
+                attempt = wonder[:attempts] + 1
+                wonder_store.update(wonder_id, attempts: attempt, last_explored_at: Time.now.utc)
+                log.debug("Curiosity inquiry started attempt=#{attempt}")
 
-                insight = query_llm_for_wonder(question, domain)
+                insight = query_llm_for_wonder(question, domain, wonder_id: wonder_id, attempt: attempt)
 
                 if insight
                   store_insight_in_apollo(question, insight, domain)
@@ -158,10 +159,13 @@ module Legion
                 nil
               end
 
-              def query_llm_for_wonder(question, domain)
+              def query_llm_for_wonder(question, domain, wonder_id: nil, attempt: nil)
                 prompt = build_self_inquiry_prompt(question, domain)
 
                 if defined?(Legion::LLM) && Legion::LLM.respond_to?(:chat)
+                  details = " wonder_id=#{wonder_id} attempt=#{attempt}" if wonder_id
+                  log.unknown('action=gaia_llm_call source=lex-agentic-learning operation=curiosity_self_inquiry ' \
+                              "api=chat input_bytes=#{prompt.bytesize}#{details}")
                   result = Legion::LLM.chat( # rubocop:disable Legion/HelperMigration/DirectLlm
                     message: prompt,
                     caller:  {

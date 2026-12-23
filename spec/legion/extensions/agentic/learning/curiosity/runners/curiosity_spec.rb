@@ -219,6 +219,31 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curios
     end
   end
 
+  describe '#self_inquire' do
+    it 'announces each chat exactly once before dispatch and skips resolved questions' do
+      hide_const('Legion::Apollo')
+      llm = stub_const('Legion::LLM', Module.new)
+      events = []
+      allow(client.log).to receive(:unknown) { |line| events << [:unknown, line] }
+      allow(llm).to receive(:chat) do |message:, caller:|
+        events << [:chat, message, caller]
+        { content: 'Useful insight' }
+      end
+      question = '¿Qué cambió?'
+      wonder = client.generate_wonder(question: question, domain: :curiosity)
+      expect(client.self_inquire[:inquired]).to eq(1)
+      expect(client.self_inquire).to eq(inquired: 0, reason: :no_explorable_wonders)
+      expect(events.map(&:first)).to eq(%i[unknown chat])
+      _, prompt, caller = events.last
+      expect(prompt).to include(question)
+      expect(caller).to eq(extension: 'lex-agentic-learning', operation: 'curiosity', phase: 'self_inquiry')
+      expect(events.first.last).to eq(
+        "action=gaia_llm_call source=lex-agentic-learning operation=curiosity_self_inquiry api=chat input_bytes=#{prompt.bytesize} " \
+        "wonder_id=#{wonder[:wonder_id]} attempt=1"
+      )
+    end
+  end
+
   describe '#query_llm_for_wonder' do
     before do
       allow(client).to receive(:respond_to?).and_call_original
@@ -258,6 +283,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curios
       llm = Module.new
       stub_const('Legion::LLM', llm)
 
+      expect(client.log).not_to receive(:unknown)
       expect(client.send(:query_llm_for_wonder, 'why?', :curiosity)).to be_nil
     end
   end

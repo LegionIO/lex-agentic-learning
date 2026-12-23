@@ -109,6 +109,11 @@ expired turns, denied handoffs and failed results. Forecasts, strategy choices,
 curiosity updates, fermentation, plasticity and task outcomes report decisions without
 copying the callback, operation ID, question or evidence into the message.
 
+Immediately before a curiosity chat, Learning emits `action=gaia_llm_call`
+through `log.unknown`. Color-enabled output shows the marker in purple.
+It includes the prompt byte count, wonder ID and attempt number. Skipping a
+question or finding no chat service emits no marker.
+
 ## Curiosity agendas
 
 `Curiosity::Client#form_agenda` reads `extensions.agentic.learning.curiosity.agenda_limit`

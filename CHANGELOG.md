@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.20] - 2026-12-24
+
+### Fixed
+- Give an opted-in turn operation a live check for cancellation, replacement or disabled admission before another model step or a delayed write. Existing callbacks keep their zero-argument call and Ingress still receives only the operation ID.
+
 ## [0.1.19] - 2026-12-24
 
 ### Fixed

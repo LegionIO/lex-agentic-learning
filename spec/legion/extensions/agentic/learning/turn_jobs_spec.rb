@@ -97,6 +97,57 @@ RSpec.describe Legion::Extensions::Agentic::Learning::TurnJobs do
     expect(releases.size).to eq(4)
   end
 
+  it 'offers a local check only to callbacks opting in by keyword' do
+    predicate = nil
+    callback = lambda do |current: nil|
+      predicate = current
+      calls << current&.call
+      { success: true, status: :interpreted }
+    end
+    expect(submit(operation: callback)).to include(status: :queued)
+    expect(queue.first.call).to eq(success: true, status: :interpreted)
+    expect(calls).to eq([true])
+    expect(predicate.call).to be(false)
+    expect(Legion::Ingress).to have_received(:run).with(
+      hash_including(payload: { args: { operation_id: a_string_matching(/\A[0-9a-f]{64}\z/) } })
+    )
+    submit(operation: lambda do |**options|
+      calls << options
+      { success: true, status: :learned }
+    end)
+    expect(queue.last.call).to include(status: :learned)
+    expect(calls.last).to eq({})
+    expect(submit(operation: ->(current:) { current.call })).to include(status: :invalid)
+  end
+
+  %i[reset replacement disabled during_lookup].each do |change|
+    it "invalidates a running operation before a delayed write on #{change}" do
+      committed = []
+      callback = lambda do |current: nil|
+        calls << current&.call
+        case change
+        when :reset then described_class.reset!
+        when :replacement then allow(extension).to receive(:runners).and_return(turns: target.dup)
+        when :disabled then learning[:turn_jobs][:max_pending] = 0
+        when :during_lookup
+          allow(extension).to receive(:runners) do
+            described_class.reset!
+            { turns: target }
+          end
+        end
+        accepted = current&.call
+        calls << accepted
+        committed << :late_result if accepted
+        { success: true, status: :learned }
+      end
+      expect(submit(operation: callback)).to include(status: :queued)
+      expect(queue.first.call).to eq(success: false, status: :cancelled)
+      expect(calls).to eq([true, false])
+      expect(committed).to be_empty
+      expect(releases).to be_empty
+    end
+  end
+
   it 'refuses an unissued ID, a premature invocation and a replay' do
     id = 'c' * 64
     allow(SecureRandom).to receive(:hex).with(32).and_return(id)

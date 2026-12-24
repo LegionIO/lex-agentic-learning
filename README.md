@@ -5,7 +5,7 @@ Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bu
 ## Overview
 
 **Gem**: `lex-agentic-learning`
-**Version**: 0.1.19
+**Version**: 0.1.20
 **Namespace**: `Legion::Extensions::Agentic::Learning`
 
 ## Sub-Modules
@@ -60,9 +60,18 @@ disabled features survive registration and settings reloads.
 
 After accepting a human turn, a host can submit interpretation and review to
 `Legion::Extensions::Agentic::Learning::TurnJobs`. The host supplies the worker
-principal and a private, zero-argument Proc. The Proc owns permission checks,
+principal and a private Proc with no required arguments. The Proc owns permission checks,
 model calls and the final update to the original turn. It must recheck current
 ownership and evidence before applying a delayed result.
+
+An operation that declares the optional keyword `current:` receives a local
+zero-argument predicate. Check `current.call` before starting another model
+step and again inside the transaction before writing a delayed result.
+It becomes false when the job ends, the queue resets, the runner registration
+changes or admission is disabled. This check complements the operation's
+owner and evidence checks. It cannot roll back a completed write. A callback
+with no named `current:` keyword still gets no arguments. The predicate is
+never part of the Ingress payload or result.
 
 ```ruby
 require 'legion/extensions/agentic/learning/turn_jobs'

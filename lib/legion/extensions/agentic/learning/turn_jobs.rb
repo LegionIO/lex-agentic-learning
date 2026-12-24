@@ -120,7 +120,13 @@ module Legion
               started = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
               queue_ms = ((started - job[:queued_at]) * 1000).round(2)
               log.info("Turn started task_id=#{task_id || 'untracked'} queue_ms=#{queue_ms}", task_id: task_id, queue_ms: queue_ms, **job[:context])
-              result = operation.call
+              # Only explicitly opted-in operations receive this check. It
+              # stays local to the worker and never enters the job payload.
+              result = if operation.parameters.include?(%i[key current])
+                         operation.call(current: -> { current?(id, job) })
+                       else
+                         operation.call
+                       end
               outcome = current?(id, job) ? receipt(result) : { success: false, status: :cancelled }
               reason = outcome[:status] == :deferred && result[:reason] == :ineligible ? :ineligible : outcome[:status]
               task_receipt(result: outcome, task_id: task_id, reason: reason)
@@ -215,7 +221,11 @@ module Legion
             end
 
             def current?(id, job)
-              registry.get[:jobs][id].equal?(job) && registration.equal?(job[:target]) && limits[:max_pending].positive?
+              return false unless registry.get[:jobs][id].equal?(job)
+              return false unless registration.equal?(job[:target]) && limits[:max_pending].positive?
+
+              # Reset can retire this job during the host registration lookup.
+              registry.get[:jobs][id].equal?(job)
             end
 
             def expired?(job)

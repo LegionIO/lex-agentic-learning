@@ -23,13 +23,23 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder
       expect(store.total_generated).to eq(1)
     end
 
+    it 'evicts the earliest equally scored questions first at the default and a reduced capacity' do
+      21.times { |i| store.store(wonder.merge(wonder_id: i.to_s)) }
+      expect(store.active_wonders.map { |item| item[:wonder_id] }).to eq((1..20).map(&:to_s))
+
+      Legion::Settings.with_overlay(extensions: { agentic: { learning: { curiosity: { max_wonders: 3 } } } }) do
+        store.store(wonder.merge(wonder_id: '21'))
+      end
+      expect(store.active_wonders.map { |item| item[:wonder_id] }).to eq(%w[19 20 21])
+    end
+
     it 'prunes lowest-scored wonder when full' do
       low_wonder = Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.new_wonder(
         question: 'low priority', salience: 0.01, information_gain: 0.01
       )
       store.store(low_wonder)
 
-      Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::MAX_WONDERS.times do |i|
+      20.times do |i|
         w = Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.new_wonder(
           question: "wonder #{i}", salience: 0.9
         )
@@ -79,6 +89,17 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder
       expect(resolved[:resolved]).to be true
       expect(resolved[:resolution]).to eq('TTL was 30 minutes')
       expect(store.resolved_count).to eq(1)
+    end
+
+    it 'resolves positional store calls using the live gain and keeps model-only resolutions unmeasured' do
+      store.store(wonder)
+      store.store(wonder.merge(wonder_id: 'other'))
+      store.store(wonder.merge(wonder_id: 'unknown'))
+      Legion::Settings.with_overlay(extensions: { agentic: { learning: { curiosity: { default_actual_gain: 0 } } } }) do
+        expect(store.mark_resolved(wonder[:wonder_id], resolution: 'Measured')).to include(actual_gain: 0)
+        expect(store.mark_resolved('other', resolution: 'Proposed', actual_gain: nil, source: :llm)).to include(actual_gain: nil)
+        expect(store.mark_resolved('unknown', resolution: 'Unmeasured', actual_gain: nil)).to include(actual_gain: nil)
+      end
     end
 
     it 'returns nil for unknown wonder' do

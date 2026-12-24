@@ -3,6 +3,71 @@
 RSpec.describe Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curiosity do
   let(:client) { Legion::Extensions::Agentic::Learning::Curiosity::Client.new }
 
+  def with_curiosity(value, &)
+    Legion::Settings.with_overlay(extensions: { agentic: { learning: { curiosity: value } } }, &)
+  end
+
+  describe 'live queue settings' do
+    it 'uses the same capacity for admission, intensity and the agenda in both hosts' do
+      [client, Object.new.extend(described_class)].each do |receiver|
+        weights = { fullness: 1, salience: 0, explorable: 0 }
+        with_curiosity(max_wonders: 2, intensity_weights: weights) do
+          receiver.generate_wonder(question: 'Low', salience: 0)
+          expect(receiver.curiosity_intensity[:intensity]).to eq(0.5)
+          receiver.generate_wonder(question: 'High', salience: 1)
+          receiver.generate_wonder(question: 'Next', salience: 0.8)
+          expect(receiver.curiosity_intensity).to include(intensity: 1.0, active_wonders: 2)
+          expect(receiver.form_agenda[:agenda].map { |item| item[:summary] }).to eq(%w[High Next])
+        end
+        expect(receiver.curiosity_intensity[:intensity]).to be < 1.0
+      end
+    end
+
+    it 'applies lower capacity only on insertion and preserves resolved questions' do
+      closed = client.generate_wonder(question: 'Complete')
+      client.resolve_wonder(wonder_id: closed[:wonder_id], resolution: 'Measured')
+      4.times { |i| client.generate_wonder(question: "Open #{i}", salience: i.fdiv(4)) }
+      with_curiosity(max_wonders: 2) do
+        expect(client.form_agenda[:agenda].size).to eq(2)
+        expect(client.wonder_stats[:active]).to eq(4)
+        client.generate_wonder(question: 'Newest')
+        expect(client.top_wonders[:wonders].map { |item| item[:question] }).to eq(['Open 3', 'Newest'])
+        expect(client.wonder_stats).to include(active: 2, resolved: 1)
+      end
+    end
+
+    it 'keeps report, detection and agenda limits independent and honors explicit report arguments' do
+      3.times { |i| client.generate_wonder(question: "Question #{i}") }
+      with_curiosity(report_limit: 1, detection_limit: 0, agenda_limit: 2) do
+        expect(client.wonder_store.top.size).to eq(1)
+        expect(client.wonder_store.top_balanced.size).to eq(1)
+        expect(client.top_wonders[:wonders].size).to eq(1)
+        expect(client.top_wonders(limit: 3)[:wonders].size).to eq(3)
+        expect(client.detect_gaps[:top_wonders]).to be_empty
+        expect(client.form_agenda[:agenda].size).to eq(2)
+      end
+      expect(client.detect_gaps[:top_wonders].size).to eq(3)
+    end
+
+    it 'can turn off the domain penalty without changing the queue' do
+      2.times { |i| client.generate_wonder(question: "Topic #{i}", domain: :a, salience: 1) }
+      client.generate_wonder(question: 'Other', domain: :b, salience: 0.8)
+      expect(client.top_wonders[:wonders].first[:domain]).to eq(:b)
+      with_curiosity(domain_balance_factor: 0) { expect(client.top_wonders[:wonders].first[:domain]).to eq(:a) }
+      expect(client.top_wonders[:wonders].first[:domain]).to eq(:b)
+    end
+
+    it 'rejects invalid inputs before adding or pruning a question' do
+      [[:max_wonders, 0], [:max_wonders, 1.5], [:detection_limit, -1], [:domain_balance_factor, false],
+       [:intensity_weights, { salience: 1 }], [:intensity_weights, { fullness: Float::NAN }]].each do |key, value|
+        with_curiosity(key => value) do
+          expect { client.detect_gaps(prior_results: { memory_retrieval: { traces: [] } }) }.to raise_error(ArgumentError, /#{key}/)
+        end
+      end
+      expect(client.wonder_stats).to include(total_generated: 0, active: 0)
+    end
+  end
+
   describe '#detect_gaps' do
     it 'reuses the active count from the report for diagnostics' do
       allow(client).to receive(:compute_intensity).and_return(0.0)
@@ -84,6 +149,27 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curios
       client.generate_wonder(question: 'test?', domain: :test, information_gain: 0.7)
     end
 
+    it 'uses configured gain only when omitted and honors a zero multiplier' do
+      with_curiosity(default_actual_gain: 0.25, reward_multiplier: 2) do
+        expect(client.resolve_wonder(wonder_id: wonder[:wonder_id], resolution: 'Measured')).to include(actual_gain: 0.25, reward: 0.5)
+      end
+      next_wonder = client.generate_wonder(question: 'Next')
+      with_curiosity(default_actual_gain: 0.25, reward_multiplier: 0) do
+        result = client.resolve_wonder(wonder_id: next_wonder[:wonder_id], resolution: 'Another', actual_gain: 0.8)
+        expect(result).to include(actual_gain: 0.8, reward: 0)
+      end
+    end
+
+    it 'leaves the question open when reward settings are invalid' do
+      [{ reward_multiplier: -1 }, { reward_multiplier: Float::INFINITY }, { default_actual_gain: nil },
+       { reward_multiplier: Float::MAX, default_actual_gain: 2 }].each do |policy|
+        with_curiosity(policy) do
+          expect { client.resolve_wonder(wonder_id: wonder[:wonder_id], resolution: 'Measured') }.to raise_error(ArgumentError, /curiosity/)
+        end
+      end
+      expect(client.wonder_stats).to include(active: 1, resolved: 0)
+    end
+
     it 'resolves with reward calculation' do
       result = client.resolve_wonder(
         wonder_id:   wonder[:wonder_id],
@@ -93,7 +179,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curios
       expect(result[:resolved]).to be true
       expect(result[:actual_gain]).to eq(0.8)
       expect(result[:expected_gain]).to eq(0.7)
-      expect(result[:reward]).to eq(0.8 * Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::CURIOSITY_REWARD_MULTIPLIER)
+      expect(result[:reward]).to eq(0.8 * 1.5)
     end
 
     it 'returns error for unknown wonder' do
@@ -132,10 +218,6 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curios
   end
 
   describe '#form_agenda' do
-    def with_curiosity(value, &)
-      Legion::Settings.with_overlay(extensions: { agentic: { learning: { curiosity: value } } }, &)
-    end
-
     %i[debug fatal].each do |level|
       it "uses only the selected items for agenda diagnostics at #{level} level" do
         wonder = client.generate_wonder(question: 'What changed?')

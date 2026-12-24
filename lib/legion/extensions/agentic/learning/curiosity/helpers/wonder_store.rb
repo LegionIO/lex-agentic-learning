@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require 'legion/extensions/agentic/learning/settings'
+require 'legion/extensions/agentic/learning/curiosity/helpers/wonder'
+
 module Legion
   module Extensions
     module Agentic
@@ -9,6 +12,30 @@ module Legion
             # In-memory priority queue for wonder items with domain balancing and decay.
             class WonderStore
               attr_reader :resolved_count, :total_generated
+
+              def self.validate_capacity!(capacity:, **)
+                return if capacity.is_a?(Integer) && capacity.positive?
+
+                raise ArgumentError, 'curiosity.max_wonders must be a positive integer'
+              end
+
+              def self.validate_limit!(limit:, name:, **)
+                return if limit.is_a?(Integer) && limit >= 0
+
+                raise ArgumentError, "curiosity.#{name} must be a nonnegative integer"
+              end
+
+              def self.validate_balance!(factor:, **)
+                return if factor.is_a?(Numeric) && factor.real? && factor.finite? && factor.between?(0, 1)
+
+                raise ArgumentError, 'curiosity.domain_balance_factor must be a fraction'
+              end
+
+              def self.validate_gain!(gain:, **)
+                return if gain.is_a?(Numeric) && gain.real? && gain.finite?
+
+                raise ArgumentError, 'curiosity.default_actual_gain and actual_gain must be finite numbers'
+              end
 
               def initialize
                 @wonders = {}
@@ -48,33 +75,42 @@ module Legion
                 @wonders.values.select { |w| w[:resolved] }
               end
 
-              def top(limit: 5, exclude_domains: [])
+              def top(limit: Legion::Extensions::Agentic::Learning.settings[:curiosity][:report_limit], exclude_domains: [], **)
+                self.class.validate_limit!(limit: limit, name: :report_limit)
                 active_wonders
                   .reject { |w| exclude_domains.include?(w[:domain]) }
-                  .sort_by { |w| -Wonder.score(w) }
-                  .first(limit)
+                  .sort_by { |w| -Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.score(w) }
+                  .first([limit, @wonders.size].min)
               end
 
-              def top_balanced(limit: 5)
-                domain_counts = active_wonders.group_by { |w| w[:domain] }
-                                              .transform_values(&:size)
-                max_domain = domain_counts.values.max || 1
+              def top_balanced(limit: Legion::Extensions::Agentic::Learning.settings[:curiosity][:report_limit], **)
+                self.class.validate_limit!(limit: limit, name: :report_limit)
+                return [] if limit.zero?
 
-                active_wonders
+                factor = Legion::Extensions::Agentic::Learning.settings[:curiosity][:domain_balance_factor]
+                self.class.validate_balance!(factor: factor)
+                active = active_wonders
+                domain_counts = active.group_by { |w| w[:domain] }.transform_values(&:size)
+                max_domain = domain_counts.values.max
+
+                active
                   .sort_by do |w|
-                    domain_penalty = (domain_counts[w[:domain]].to_f / max_domain) * Constants::DOMAIN_BALANCE_FACTOR
-                    -(Wonder.score(w) - domain_penalty)
+                    domain_penalty = domain_counts[w[:domain]].fdiv(max_domain) * factor
+                    -(Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.score(w) - domain_penalty)
                   end
-                  .first(limit)
+                  .first([limit, @wonders.size].min)
               end
 
               def by_domain(domain)
                 active_wonders.select { |w| w[:domain] == domain.to_sym }
               end
 
-              def mark_resolved(wonder_id, resolution:, actual_gain: 0.5, source: nil, **)
+              def mark_resolved(wonder_id, resolution:,
+                                actual_gain: Legion::Extensions::Agentic::Learning.settings[:curiosity][:default_actual_gain], source: nil, **)
                 wonder = @wonders[wonder_id]
                 return nil unless wonder
+
+                self.class.validate_gain!(gain: actual_gain) unless actual_gain.nil?
 
                 result = wonder.merge(resolved: true, resolution: resolution, actual_gain: actual_gain)
                 result[:resolution_source] = source if source
@@ -89,8 +125,8 @@ module Legion
                 @wonders.each do |id, wonder|
                   next if wonder[:resolved]
 
-                  decayed = Wonder.decay_salience(wonder, hours_elapsed: hours_elapsed)
-                  if decayed[:salience] <= 0.0 || Wonder.stale?(decayed)
+                  decayed = Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.decay_salience(wonder, hours_elapsed: hours_elapsed)
+                  if decayed[:salience] <= 0.0 || Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.stale?(decayed)
                     @wonders.delete(id)
                     pruned += 1
                   else
@@ -133,10 +169,17 @@ module Legion
               private
 
               def prune_if_full
-                return unless active_count >= Constants::MAX_WONDERS
+                capacity = Legion::Extensions::Agentic::Learning.settings[:curiosity][:max_wonders]
+                self.class.validate_capacity!(capacity: capacity)
+                active = active_wonders
+                return if active.size < capacity
 
-                lowest = active_wonders.min_by { |w| Wonder.score(w) }
-                @wonders.delete(lowest[:wonder_id]) if lowest
+                excess = active.size - capacity + 1
+                # Preserve the original first-in tie break when a lower limit evicts several questions.
+                lowest = active.each_with_index.min_by(excess) do |item, index|
+                  [Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.score(item), index]
+                end
+                lowest.each { |pair| @wonders.delete(pair.first[:wonder_id]) }
               end
             end
           end

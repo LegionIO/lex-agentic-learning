@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.21] - 2026-12-24
+
+### Changed
+- Read turn admission limits directly from the current Learning settings at submission, delivery and cancellation checks. Keep the original queue limits and deadline behavior.
+- Configure Curiosity capacity, report sizes, domain balancing, intensity weights and measured rewards in Learning settings. Existing defaults and positional calls remain available. Model answers still carry no measured gain.
+
 ## [0.1.20] - 2026-12-24
 
 ### Fixed

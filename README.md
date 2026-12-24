@@ -5,7 +5,7 @@ Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bu
 ## Overview
 
 **Gem**: `lex-agentic-learning`
-**Version**: 0.1.20
+**Version**: 0.1.21
 **Namespace**: `Legion::Extensions::Agentic::Learning`
 
 ## Sub-Modules
@@ -139,6 +139,18 @@ question or finding no chat service emits no marker.
 on every call. Set it to a nonnegative integer to choose how many active questions
 to return in the usual domain-balanced order. The default is five. Zero returns an
 empty agenda. Changing the limit leaves the queue and resolved questions intact.
+
+The following settings live under `extensions.agentic.learning.curiosity`.
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `max_wonders` | 20 | Positive active queue capacity. Reducing it limits the agenda immediately and removes the lowest-scored excess on the next insertion. Resolved questions remain available. |
+| `report_limit` | 5 | Maximum questions in a default `top_wonders` report. Pass `limit:` to override it. |
+| `detection_limit` | 3 | Maximum questions reported by `detect_gaps`. Zero suppresses that list while preserving gap detection. |
+| `domain_balance_factor` | 0.7 | Ranking penalty for frequent domains, from zero to one. Zero ranks by score alone. |
+| `intensity_weights` | `{ fullness: 0.3, salience: 0.4, explorable: 0.3 }` | Nonnegative weights summing to one. |
+| `default_actual_gain` | 0.5 | Gain used when a manual resolution omits `actual_gain:`. |
+| `reward_multiplier` | 1.5 | Nonnegative factor applied to a manual resolution's gain. |
 
 `self_inquire` examines up to `curiosity.inquiry_limit` eligible questions
 per call (one by default). An explicit `max_wonders:` overrides that count.

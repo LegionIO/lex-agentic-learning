@@ -3,6 +3,9 @@
 require 'legion/logging'
 require 'legion/extensions/agentic/learning/settings'
 require 'legion/extensions/agentic/learning/version'
+require 'legion/extensions/agentic/learning/curiosity/helpers/constants'
+require 'legion/extensions/agentic/learning/curiosity/helpers/gap_detector'
+require 'legion/extensions/agentic/learning/curiosity/helpers/wonder_store'
 
 module Legion
   module Extensions
@@ -18,6 +21,15 @@ module Legion
 
               def detect_gaps(prior_results: {}, **)
                 started = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
+                curiosity = Legion::Extensions::Agentic::Learning.settings[:curiosity]
+                raise ArgumentError, 'curiosity must be a hash' unless curiosity.is_a?(Hash)
+
+                limit = curiosity[:detection_limit]
+                store = Legion::Extensions::Agentic::Learning::Curiosity::Helpers::WonderStore
+                store.validate_limit!(limit: limit, name: :detection_limit)
+                store.validate_capacity!(capacity: curiosity[:max_wonders])
+                store.validate_balance!(factor: curiosity[:domain_balance_factor])
+                validate_intensity_weights!(weights: curiosity[:intensity_weights])
                 gaps = Legion::Extensions::Agentic::Learning::Curiosity::Helpers::GapDetector.detect(prior_results)
                 log.debug "[curiosity] detected #{gaps.size} knowledge gaps"
 
@@ -26,7 +38,7 @@ module Legion
                   duration = ((::Process.clock_gettime(::Process::CLOCK_MONOTONIC) - started) * 1000).round(2)
                   log.info("Curiosity updated gaps=#{gaps.size} created=#{created.size} duration_ms=#{duration}")
                 end
-                build_detect_result(gaps, created)
+                build_detect_result(gaps, created, limit: limit)
               end
 
               def generate_wonder(question:, domain: :general, gap_type: :unknown,
@@ -55,7 +67,8 @@ module Legion
                 { exploring: true, wonder_id: wonder_id, attempt: wonder[:attempts] + 1 }
               end
 
-              def resolve_wonder(wonder_id:, resolution:, actual_gain: 0.5, **)
+              def resolve_wonder(wonder_id:, resolution:,
+                                 actual_gain: Legion::Extensions::Agentic::Learning.settings[:curiosity][:default_actual_gain], **)
                 wonder = wonder_store.get(wonder_id)
                 if !wonder || wonder[:resolved]
                   reason = wonder ? :already_resolved : :not_found
@@ -63,8 +76,18 @@ module Legion
                   return { error: reason }
                 end
 
+                multiplier = Legion::Extensions::Agentic::Learning.settings[:curiosity][:reward_multiplier]
+                unless multiplier.is_a?(Numeric) && multiplier.real? && multiplier.finite? && !multiplier.negative?
+                  raise ArgumentError, 'curiosity.reward_multiplier must be finite and nonnegative'
+                end
+
+                Legion::Extensions::Agentic::Learning::Curiosity::Helpers::WonderStore.validate_gain!(gain: actual_gain)
+
+                reward = actual_gain * multiplier
+                raise ArgumentError, 'curiosity reward must be finite' unless reward.finite?
+
                 resolved = wonder_store.mark_resolved(wonder_id, resolution: resolution, actual_gain: actual_gain)
-                build_resolve_result(wonder, resolved, actual_gain)
+                build_resolve_result(wonder, resolved, actual_gain, reward: reward)
               end
 
               def curiosity_intensity(**)
@@ -74,7 +97,7 @@ module Legion
                   resolution_rate: wonder_store.resolution_rate.round(3), top_domain: top_curiosity_domain }
               end
 
-              def top_wonders(limit: 5, **)
+              def top_wonders(limit: Legion::Extensions::Agentic::Learning.settings[:curiosity][:report_limit], **)
                 wonders = wonder_store.top_balanced(limit: limit)
                 log.debug "[curiosity] top #{wonders.size} wonders requested"
                 { wonders: wonders.map { |w| format_wonder(w) } }
@@ -85,9 +108,9 @@ module Legion
                 raise ArgumentError, 'curiosity must be a hash' unless curiosity.is_a?(Hash)
 
                 limit = curiosity[:agenda_limit]
-                raise ArgumentError, 'curiosity.agenda_limit must be a nonnegative integer' unless limit.is_a?(Integer) && limit >= 0
-
-                capacity = Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::MAX_WONDERS
+                capacity = curiosity[:max_wonders]
+                Legion::Extensions::Agentic::Learning::Curiosity::Helpers::WonderStore.validate_limit!(limit: limit, name: :agenda_limit)
+                Legion::Extensions::Agentic::Learning::Curiosity::Helpers::WonderStore.validate_capacity!(capacity: capacity)
                 wonders = limit.zero? ? [] : wonder_store.top_balanced(limit: [limit, capacity].min)
                 log.debug("Curiosity agenda limit=#{limit} selected=#{wonders.size}")
                 { agenda: wonders.map { |w| format_agenda_item(w) }, source: :curiosity }
@@ -233,9 +256,9 @@ module Legion
                 end
               end
 
-              def build_detect_result(gaps, created)
+              def build_detect_result(gaps, created, limit:)
                 intensity = compute_intensity
-                top = wonder_store.top_balanced(limit: 3)
+                top = wonder_store.top_balanced(limit: limit)
                 active_count = wonder_store.active_count
                 log.debug "[curiosity] intensity=#{intensity.round(3)} active=#{active_count}"
                 { gaps_detected: gaps.size, wonders_created: created.size, curiosity_intensity: intensity,
@@ -246,8 +269,7 @@ module Legion
                   active_count: active_count }
               end
 
-              def build_resolve_result(wonder, resolved, actual_gain)
-                reward = actual_gain * Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::CURIOSITY_REWARD_MULTIPLIER
+              def build_resolve_result(wonder, resolved, actual_gain, reward:)
                 log.info("Curiosity question resolved gain=#{actual_gain.round(2)}")
                 { resolved: true, wonder_id: wonder[:wonder_id], actual_gain: actual_gain,
                   expected_gain: wonder[:information_gain], reward: reward,
@@ -269,13 +291,31 @@ module Legion
               end
 
               def compute_intensity
-                active = wonder_store.active_count
+                questions = wonder_store.active_wonders
+                active = questions.size
                 return 0.0 if active.zero?
 
-                fullness = active.to_f / Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::MAX_WONDERS
-                avg_salience = wonder_store.active_wonders.sum { |w| w[:salience] } / active
-                explorable = wonder_store.active_wonders.count { |w| Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.explorable?(w) }
-                ((fullness * 0.3) + (avg_salience * 0.4) + ((explorable.to_f / active) * 0.3)).clamp(0.0, 1.0)
+                curiosity = Legion::Extensions::Agentic::Learning.settings[:curiosity]
+                capacity = curiosity[:max_wonders]
+                Legion::Extensions::Agentic::Learning::Curiosity::Helpers::WonderStore.validate_capacity!(capacity: capacity)
+                weights = curiosity[:intensity_weights]
+                validate_intensity_weights!(weights: weights)
+                fullness = [active.fdiv(capacity), 1.0].min
+                avg_salience = questions.sum { |w| w[:salience] } / active
+                explorable = questions.count { |w| Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.explorable?(w) }
+                intensity = (fullness * weights[:fullness]) + (avg_salience * weights[:salience]) + (explorable.fdiv(active) * weights[:explorable])
+                intensity.clamp(0.0, 1.0)
+              end
+
+              def validate_intensity_weights!(weights:)
+                fields = %i[fullness salience explorable]
+                if weights.is_a?(Hash) && weights.size == fields.size
+                  values = weights.values_at(*fields)
+                  valid = values.all? { |value| value.is_a?(Numeric) && value.real? && value.finite? && value.between?(0, 1) }
+                  return if valid && (values.sum - 1).abs <= Float::EPSILON
+                end
+
+                raise ArgumentError, 'curiosity.intensity_weights must have fullness, salience and explorable fractions summing to one'
               end
 
               def top_curiosity_domain

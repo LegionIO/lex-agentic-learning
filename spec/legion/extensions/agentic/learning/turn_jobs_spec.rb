@@ -322,6 +322,32 @@ RSpec.describe Legion::Extensions::Agentic::Learning::TurnJobs do
     expect(queue.last.call).to include(status: :learned)
   end
 
+  it 'checks the current overlay on admission and delivery without retaining it' do
+    expect(submit).to include(status: :queued)
+    Legion::Settings.with_overlay(extensions: { agentic: { learning: { turn_jobs: { max_pending: 0 } } } }) do
+      expect(described_class.available?).to be(false)
+      expect(submit).to include(status: :unavailable)
+      queue.first.call
+    end
+
+    expect(calls).to be_empty
+    expect(releases).to eq(%i[unused unused])
+    expect(described_class.available?).to be(true)
+    expect(submit).to include(status: :queued)
+    expect(queue.last.call).to include(status: :learned)
+  end
+
+  it 'rejects invalid queue settings before dispatch and releases the reservation' do
+    [false, { queue_timeout: 0 }, { max_pending: 1.5 }].each do |policy|
+      Legion::Settings.with_overlay(extensions: { agentic: { learning: { turn_jobs: policy } } }) do
+        expect { described_class.available? }.to raise_error(ArgumentError, /turn_jobs/)
+        expect { submit }.to raise_error(ArgumentError, /turn_jobs/)
+      end
+    end
+    expect(releases.size).to eq(3)
+    expect(queue).to be_empty
+  end
+
   it 'releases work when disabled and validates the live queue limits' do
     submit
     learning[:turn_jobs][:max_pending] = 0

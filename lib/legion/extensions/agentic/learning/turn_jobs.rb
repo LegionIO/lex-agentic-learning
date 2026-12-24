@@ -28,7 +28,11 @@ module Legion
             end
 
             def available?(**)
-              !!registration && limits[:max_pending].positive?
+              return false unless registration
+
+              policy = Legion::Extensions::Agentic::Learning.settings[:turn_jobs]
+              validate_limits!(policy: policy)
+              policy[:max_pending].positive?
             end
 
             def submit(principal:, operation:, cleanup: nil, conversation_id: nil, exchange_id: nil, **)
@@ -41,7 +45,8 @@ module Legion
               return decline(:unavailable, **context) unless target
               return decline(:invalid, **context) unless worker?(principal) && operation.is_a?(Proc) && callback?(operation)
 
-              policy = limits
+              policy = Legion::Extensions::Agentic::Learning.settings[:turn_jobs]
+              validate_limits!(policy: policy)
               return decline(:unavailable, **context) if policy[:max_pending].zero?
 
               now = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
@@ -155,18 +160,14 @@ module Legion
               entry if entry&.dig(:class_methods, :interpret) && entry[:runner_module].equal?(Legion::Extensions::Agentic::Learning::Runners::Turns)
             end
 
-            def limits
-              policy = Legion::Extensions::Agentic::Learning.settings[:turn_jobs]
+            def validate_limits!(policy:)
               raise ArgumentError, 'turn_jobs must be a hash' unless policy.is_a?(Hash)
 
               capacity, timeout = policy.values_at(:max_pending, :queue_timeout)
               raise ArgumentError, 'turn_jobs.max_pending must be a nonnegative integer' unless capacity.is_a?(Integer) && capacity >= 0
-              unless timeout.is_a?(Numeric) && timeout.real? && timeout.finite? && timeout.positive?
-                raise ArgumentError,
-                      'turn_jobs.queue_timeout must be positive seconds'
-              end
+              return if timeout.is_a?(Numeric) && timeout.real? && timeout.finite? && timeout.positive?
 
-              policy
+              raise ArgumentError, 'turn_jobs.queue_timeout must be positive seconds'
             end
 
             def worker?(principal)
@@ -222,7 +223,11 @@ module Legion
 
             def current?(id, job)
               return false unless registry.get[:jobs][id].equal?(job)
-              return false unless registration.equal?(job[:target]) && limits[:max_pending].positive?
+              return false unless registration.equal?(job[:target])
+
+              policy = Legion::Extensions::Agentic::Learning.settings[:turn_jobs]
+              validate_limits!(policy: policy)
+              return false unless policy[:max_pending].positive?
 
               # Reset can retire this job during the host registration lookup.
               registry.get[:jobs][id].equal?(job)

@@ -13,7 +13,12 @@ module Legion
           {
             write_to_apollo:     true,
             min_lesson_severity: 0.3,
-            curiosity:           { agenda_limit: 5, decay_interval: 300, inquiry_limit: 1, insight_preview_chars: 121 },
+            curiosity:           {
+              agenda_limit: 5, decay_interval: 300, inquiry_limit: 1, insight_preview_chars: 121,
+              max_wonders: 20, report_limit: 5, detection_limit: 3, domain_balance_factor: 0.7,
+              default_actual_gain: 0.5, reward_multiplier: 1.5,
+              intensity_weights: { fullness: 0.3, salience: 0.4, explorable: 0.3 }
+            },
             epistemic_curiosity: { decay_interval: 300 },
             habit:               { decay_interval: 300 },
             hebbian:             { decay_interval: 60 },

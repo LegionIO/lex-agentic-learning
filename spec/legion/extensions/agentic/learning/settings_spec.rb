@@ -21,7 +21,10 @@ RSpec.describe Legion::Extensions::Agentic::Learning, '.settings' do
   it 'installs the extension defaults under the canonical nested path before discovery' do
     expect(described_class.settings).to equal(Legion::Settings[:extensions][:agentic][:learning])
     expect(Legion::Settings.get.merged_modules[:extensions][:agentic][:learning]).to eq(described_class.default_settings)
-    expect(described_class.settings.dig(:curiosity, :agenda_limit)).to eq(5)
+    expect(described_class.settings[:curiosity]).to include(
+      agenda_limit: 5, max_wonders: 20, report_limit: 5, detection_limit: 3, domain_balance_factor: 0.7,
+      default_actual_gain: 0.5, reward_multiplier: 1.5, intensity_weights: { fullness: 0.3, salience: 0.4, explorable: 0.3 }
+    )
     expect(described_class.settings[:turn_jobs]).to eq(max_pending: 16, queue_timeout: 30)
     expect(described_class.settings[:forecast]).to eq(max_episodes: 256, min_support: 3, input_limit: 256, max_misses: 1, min_consecutive: 2)
     expect(described_class.settings[:initiative_attempts]).to eq(report_limit: 128, input_limit: 128)
@@ -39,7 +42,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning, '.settings' do
       require 'tempfile'
 
       Tempfile.create(['learning', '.json']) do |file|
-        settings = { write_to_apollo: false, curiosity: { agenda_limit: 0 }, forecast: { max_episodes: 9, max_misses: 0 },
+        settings = { write_to_apollo: false, curiosity: { agenda_limit: 0, max_wonders: 2, reward_multiplier: 0 }, forecast: { max_episodes: 9, max_misses: 0 },
                      preference_learning: { decay_rate: 0, max_options: 1, label_thresholds: { neutral: 0.3 } } }
         file.write(Legion::JSON.dump({ extensions: { agentic: { learning: settings, sibling: { enabled: true } } } }))
         file.flush
@@ -55,7 +58,9 @@ RSpec.describe Legion::Extensions::Agentic::Learning, '.settings' do
         2.times do |pass|
           Legion::Settings.load(config_file: file.path, force: true) if pass.positive?
           raise 'sibling lost' unless Legion::Settings[:extensions][:agentic][:sibling][:enabled]
-          raise 'agenda setting lost' unless learning.settings[:curiosity][:agenda_limit] == 0
+          questions = learning.settings[:curiosity]
+          raise 'agenda setting lost' unless questions[:agenda_limit] == 0
+          raise 'curiosity settings lost' unless questions.values_at(:max_wonders, :reward_multiplier, :default_actual_gain) == [2, 0, 0.5]
           raise 'false lost' unless learning.settings[:write_to_apollo] == false
           raise 'zero lost' unless learning.settings[:preference_learning][:decay_rate] == 0
           raise 'capacity lost' unless learning.settings[:preference_learning][:max_options] == 1

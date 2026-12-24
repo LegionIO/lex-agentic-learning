@@ -5,7 +5,7 @@ Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bu
 ## Overview
 
 **Gem**: `lex-agentic-learning`
-**Version**: 0.1.17
+**Version**: 0.1.18
 **Namespace**: `Legion::Extensions::Agentic::Learning`
 
 ## Sub-Modules
@@ -32,6 +32,10 @@ Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bu
 
 The submodules supply six actor classes. LegionIO discovers the bundled actors
 at boot. This package leaves generated remote subscriptions and MCP tools disabled.
+
+Under `extensions.agentic.learning`, each of `curiosity`, `epistemic_curiosity`,
+`habit`, `hebbian` and `preference_learning` has its own `decay_interval`.
+The host reads a positive finite number of seconds when the timer starts.
 
 - `Learning::Curiosity::Actor::Decay` — every 300s, decays wonder salience
 - `Learning::EpistemicCuriosity::Actor::Decay` — every 300s, decays knowledge gaps

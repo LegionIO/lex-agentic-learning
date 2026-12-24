@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.18] - 2026-12-24
+
+### Fixed
+- Read the Curiosity, Epistemic Curiosity, Habit and Hebbian decay intervals from Legion Settings. The first three keep their 300-second defaults and Hebbian still runs every 60 seconds.
+
 ## [0.1.17] - 2026-12-23
 
 ### Added

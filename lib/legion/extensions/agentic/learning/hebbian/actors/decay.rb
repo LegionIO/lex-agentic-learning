@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'legion/extensions/actors/every'
+require 'legion/extensions/agentic/learning/settings'
 
 module Legion
   module Extensions
@@ -17,8 +18,11 @@ module Legion
                 'update_hebbian'
               end
 
-              def time
-                60
+              def time(**)
+                seconds = Legion::Extensions::Agentic::Learning.settings[:hebbian][:decay_interval]
+                return seconds if seconds.is_a?(Numeric) && seconds.real? && seconds.finite? && seconds.positive?
+
+                raise ArgumentError, 'hebbian.decay_interval must be a positive finite number of seconds'
               end
 
               def run_now?

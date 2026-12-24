@@ -219,126 +219,186 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curios
     end
   end
 
+  describe 'scheduled decay' do
+    let(:actor) { Legion::Extensions::Agentic::Learning::Curiosity::Actor::Decay.allocate }
+
+    [300, 900, 37.5].each do |seconds|
+      it "charges one elapsed hour across #{seconds} second wakeups" do
+        wonder = client.generate_wonder(question: 'What changed?')
+        policy = { agentic: { learning: { curiosity: { decay_interval: seconds } } } }
+        Legion::Settings.with_overlay(extensions: policy) do
+          (3600 / seconds).to_i.times { client.public_send(actor.runner_function, **actor.args) }
+        end
+        expect(client.wonder_store.get(wonder[:wonder_id])[:salience]).to be_within(1e-12).of(0.48)
+      end
+    end
+
+    it 'preserves the standalone one-hour default and explicit partial hours' do
+      wonder = client.generate_wonder(question: 'Inspect the release.')
+      client.decay_wonders
+      client.decay_wonders(hours_elapsed: 0.5)
+      expect(client.wonder_store.get(wonder[:wonder_id])[:salience]).to be_within(1e-12).of(0.47)
+    end
+
+    it 'retains the interval that started this timer until the actor is replaced' do
+      current = Legion::Extensions::Agentic::Learning::Curiosity::Actor::Decay.new
+      replacement = { agentic: { learning: { curiosity: { decay_interval: 3600 } } } }
+      Legion::Settings.with_overlay(extensions: replacement) do
+        expect(current.args[:hours_elapsed]).to eq(300.fdiv(3600))
+        expect(Legion::Extensions::Agentic::Learning::Curiosity::Actor::Decay.new.args[:hours_elapsed]).to eq(1.0)
+      end
+    end
+  end
+
   describe '#self_inquire' do
-    it 'announces each chat exactly once before dispatch and skips resolved questions' do
-      hide_const('Legion::Apollo')
-      llm = stub_const('Legion::LLM', Module.new)
-      events = []
-      allow(client.log).to receive(:unknown) { |line| events << [:unknown, line] }
-      allow(llm).to receive(:chat) do |message:, caller:|
-        events << [:chat, message, caller]
-        { content: 'Useful insight' }
-      end
-      question = '¿Qué cambió?'
-      wonder = client.generate_wonder(question: question, domain: :curiosity)
-      expect(client.self_inquire[:inquired]).to eq(1)
-      expect(client.self_inquire).to eq(inquired: 0, reason: :no_explorable_wonders)
-      expect(events.map(&:first)).to eq(%i[unknown chat])
-      _, prompt, caller = events.last
-      expect(prompt).to include(question)
-      expect(caller).to eq(extension: 'lex-agentic-learning', operation: 'curiosity', phase: 'self_inquiry')
-      expect(events.first.last).to eq(
-        "action=gaia_llm_call source=lex-agentic-learning operation=curiosity_self_inquiry api=chat input_bytes=#{prompt.bytesize} " \
-        "wonder_id=#{wonder[:wonder_id]} attempt=1"
-      )
-    end
-  end
+    let(:events) { [] }
+    let(:request) { { role: :assistant, content: '   An unverified hypothesis.   ' } }
+    let(:response) { answer(message: request) }
+    let(:replies) { [response] }
+    let(:recorded) { [] }
+    let(:writer) { { success: true, mode: :local, id: 17 } }
+    let(:question) { '¿Qué cambió?' }
+    let!(:wonder) { client.generate_wonder(question: question, domain: :curiosity) }
 
-  describe '#query_llm_for_wonder' do
+    def answer(message: request, stop: { reason: :end_turn }, tools: [])
+      Legion::LLM::Inference::Response.new(message: message, stop: stop, tools: tools)
+    end
+
     before do
-      allow(client).to receive(:respond_to?).and_call_original
-      allow(client).to receive(:respond_to?).with(:lex, true).and_return(false)
-    end
+      # Learning also runs without the optional LLM and host gems. The fixture
+      # exposes the same typed result and helper interface used by the host.
+      stub_const('Legion::LLM::Inference::Response', Data.define(:message, :stop, :tools))
+      sent = events
+      pending = replies
+      writes = recorded
+      acknowledgement = writer
+      stub_const('Legion::LLM::Helper', Module.new do
+        define_method(:llm_connected?) { true }
+        define_method(:llm_chat) do |**options|
+          sent << [:chat, options]
+          current = pending.shift
+          raise current if current.is_a?(Exception)
 
-    it 'uses Legion::LLM.chat response hashes for current legion-llm' do
-      llm = Module.new do
-        def self.chat(message:, **)
-          raise 'missing prompt' if message.to_s.empty?
-
-          { content: '  useful insight  ' }
-        end
-      end
-      stub_const('Legion::LLM', llm)
-
-      expect(client.send(:query_llm_for_wonder, 'why?', :curiosity)).to eq('useful insight')
-    end
-
-    it 'does not call legacy LLM paths when native chat succeeds' do
-      allow(client).to receive(:respond_to?).with(:lex, true).and_return(true)
-      expect(client).not_to receive(:lex)
-
-      llm = Module.new do
-        def self.chat(message:, **)
-          raise 'missing prompt' if message.to_s.empty?
-
-          { content: 'chat survived' }
-        end
-      end
-      stub_const('Legion::LLM', llm)
-
-      expect(client.send(:query_llm_for_wonder, 'why?', :curiosity)).to eq('chat survived')
-    end
-
-    it 'returns nil when native chat is unavailable' do
-      llm = Module.new
-      stub_const('Legion::LLM', llm)
-
-      expect(client.log).not_to receive(:unknown)
-      expect(client.send(:query_llm_for_wonder, 'why?', :curiosity)).to be_nil
-    end
-  end
-
-  describe '#store_insight_in_apollo' do
-    before do
-      mock_apollo = Module.new do
-        def self.started?
-          true
-        end
-
-        def self.ingest(**)
-          { success: true }
-        end
-      end
-      stub_const('Legion::Apollo', mock_apollo)
-    end
-
-    it 'passes access_scope: private to Legion::Apollo.ingest' do
-      allow(Legion::Apollo).to receive(:ingest).and_return({ success: true })
-      client.send(:store_insight_in_apollo, 'How does Consul ACL work?', 'found it', 'consul')
-      expect(Legion::Apollo).to have_received(:ingest).with(
-        hash_including(access_scope: 'private')
-      )
-    end
-
-    it 'includes the domain and question in the ingested content' do
-      allow(Legion::Apollo).to receive(:ingest).and_return({ success: true })
-      client.send(:store_insight_in_apollo, 'What is raft?', 'distributed consensus', 'distributed_systems')
-      expect(Legion::Apollo).to have_received(:ingest).with(
-        hash_including(
-          content: a_string_including('distributed_systems'),
-          tags:    array_including('gaia-self-inquiry', 'domain-distributed_systems')
-        )
-      )
-    end
-
-    it 'is a no-op when Legion::Apollo is not defined' do
-      hide_const('Legion::Apollo')
-      expect { client.send(:store_insight_in_apollo, 'q?', 'insight', 'test') }.not_to raise_error
-    end
-
-    it 'does not inject process identity as the owner' do
-      stub_const('Legion::Identity::Process', Module.new do
-        extend self
-
-        define_method(:identity_hash) do
-          { canonical_name: 'daemon', db_principal_id: 999, db_identity_id: 888 }
+          current.is_a?(Proc) ? current.call : current
         end
       end)
-      allow(Legion::Apollo).to receive(:ingest).and_return({ success: true })
-      client.send(:store_insight_in_apollo, 'q?', 'insight', 'test')
-      expect(Legion::Apollo).to have_received(:ingest).with(
-        hash_including(identity_principal_id: nil)
-      )
+      stub_const('Legion::Extensions::Helpers::Knowledge', Module.new do
+        define_method(:knowledge_local_connected?) { true }
+        define_method(:ingest_knowledge) do |content, **options|
+          writes << options.merge(content: content)
+          acknowledgement
+        end
+      end)
+      allow(client.log).to receive(:unknown) { |line| events << [:unknown, line] }
+    end
+
+    it 'marks a completed native assistant turn once, with service attribution and no route pins' do
+      expect(client.self_inquire).to include(success: true, inquired: 1,
+                                             results: [include(resolved: true, insight: 'An unverified hypothesis.', source: :llm, apollo: :stored)])
+      expect(client.self_inquire).to eq(inquired: 0, reason: :no_explorable_wonders)
+      expect(events.map(&:first)).to eq(%i[unknown chat])
+      options = events.last.last
+      expect(options).to include(message: a_string_including(question), tools: [], tool_choice: { mode: :none }, debate: false)
+      expect(options.keys & %i[provider instance tier model]).to be_empty
+      expect(options[:caller]).to include(extension: 'lex-agentic-learning', operation: 'curiosity', phase: 'self_inquiry',
+                                          requested_by: { identity: 'gaia:mind', type: :service, credential: :internal })
+      expect(events.first.last).to include('action=gaia_llm_call', "input_bytes=#{options[:message].bytesize}",
+                                           "wonder_id=#{wonder[:wonder_id]} attempt=1")
+      expect(client.wonder_store.get(wonder[:wonder_id])).to include(resolved: true, actual_gain: nil, resolution_source: :llm)
+    end
+
+    it 'keeps an inference local and private without borrowing the process identity' do
+      stub_const('Legion::Identity::Process', Module.new)
+      expect(Legion::Identity::Process).not_to receive(:identity_hash)
+      client.self_inquire
+      expect(recorded).to contain_exactly(include(scope: :local, access_scope: 'private', is_inference: true,
+                                                  source_agent: 'lex-agentic-learning', source_channel: 'curiosity',
+                                                  identity_principal_id: nil, identity_id: nil, identity_canonical_name: nil,
+                                                  content: a_string_including('curiosity', 'An unverified hypothesis.')))
+    end
+
+    it 'keeps the wonder open without consuming an attempt on a standalone host' do
+      hide_const('Legion::LLM::Helper')
+      expect(client.self_inquire).to include(success: false, inquired: 0, reason: :llm_unavailable)
+      expect(client.wonder_store.get(wonder[:wonder_id])).to include(attempts: 0, resolved: false)
+      expect(events).to be_empty
+      expect(recorded).to be_empty
+    end
+
+    it 'honors disabled inquiry and rejects malformed limits before dispatch' do
+      policy = { agentic: { learning: { curiosity: { inquiry_limit: 0 } } } }
+      Legion::Settings.with_overlay(extensions: policy) do
+        expect(client.self_inquire).to include(inquired: 0)
+      end
+      expect { client.self_inquire(max_wonders: -1) }.to raise_error(ArgumentError, /inquiry limit/)
+      policy[:agentic][:learning][:curiosity] = { insight_preview_chars: 0 }
+      Legion::Settings.with_overlay(extensions: policy) do
+        expect { client.self_inquire }.to raise_error(ArgumentError, /insight_preview_chars/)
+      end
+      expect(events).to be_empty
+      expect(client.wonder_store.get(wonder[:wonder_id])).to include(attempts: 0, resolved: false)
+    end
+
+    it 'does not overwrite an independent resolution that arrived during the call' do
+      replies.replace([lambda do
+        client.resolve_wonder(wonder_id: wonder[:wonder_id], resolution: 'Measured the problem.')
+        response
+      end])
+      expect(client.self_inquire).to include(success: false, results: [include(resolved: false, reason: :stale_wonder)])
+      expect(client.wonder_store.get(wonder[:wonder_id])[:resolution]).to eq('Measured the problem.')
+      expect(client.wonder_store.resolved_count).to eq(1)
+      expect(recorded).to be_empty
+    end
+
+    it 'declines partial turns, tool calls, non-assistant messages and legacy payloads' do
+      replies.replace([
+                        answer(stop: { reason: :max_tokens }), answer(stop: { reason: :content_filter }), answer(stop: {}),
+                        answer(tools: [{ id: 'pending' }]), answer(message: request.merge(role: :user)), answer(message: request.merge(content: ' ')),
+                        answer(message: request.merge(content: "\xFF".dup.force_encoding('UTF-8'))),
+                        { message: request, stop: { reason: :max_tokens } }, { content: 'not verified' }, 'old reply'
+                      ])
+      (replies.size - 1).times { |index| client.generate_wonder(question: "Which result #{index}?") }
+      output = client.self_inquire(max_wonders: replies.size)
+      expect(output).to include(success: false, inquired: 10)
+      expect(output[:results]).to all(include(resolved: false, reason: :no_completed_text))
+      expect(client.wonder_stats[:resolved]).to eq(0)
+      expect(recorded).to be_empty
+    end
+
+    it 'propagates provider errors and leaves the original question open' do
+      error = IOError.new('transport unavailable')
+      replies.replace([error])
+      expect { client.self_inquire }.to(raise_error { |raised| expect(raised).to equal(error) })
+      expect(client.wonder_store.get(wonder[:wonder_id])).to include(resolved: false)
+      expect(recorded).to be_empty
+    end
+
+    it 'preserves the complete answer locally when persistence is disabled' do
+      config = { write_to_apollo: false, curiosity: { insight_preview_chars: 3 } }
+      Legion::Settings.with_overlay(extensions: { agentic: { learning: config } }) do
+        replies.replace([answer(stop: { reason: :stop_sequence })])
+        expect(client.self_inquire[:results]).to contain_exactly(include(resolved: true, insight: 'An ', apollo: :disabled))
+      end
+      expect(client.wonder_store.get(wonder[:wonder_id])[:resolution]).to eq('An unverified hypothesis.')
+      expect(recorded).to be_empty
+    end
+
+    it 'reports a missing local writer without calling global Apollo' do
+      hide_const('Legion::Extensions::Helpers::Knowledge')
+      stub_const('Legion::Apollo', Module.new)
+      expect(Legion::Apollo).not_to receive(:ingest)
+      expect(client.self_inquire[:results]).to contain_exactly(include(resolved: true, apollo: :unavailable))
+    end
+
+    context 'when a local write is rejected' do
+      let(:writer) { { success: false, error: :declined } }
+
+      it 'distinguishes the local answer from a durable write' do
+        result = client.self_inquire
+        expect(result).to include(success: false, results: [include(resolved: true, apollo: :failed)])
+        expect(client.self_inquire).to include(inquired: 0)
+        expect(recorded.size).to eq(1)
+      end
     end
   end
 end

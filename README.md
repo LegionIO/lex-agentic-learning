@@ -5,7 +5,7 @@ Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bu
 ## Overview
 
 **Gem**: `lex-agentic-learning`
-**Version**: 0.1.18
+**Version**: 0.1.19
 **Namespace**: `Legion::Extensions::Agentic::Learning`
 
 ## Sub-Modules
@@ -130,6 +130,25 @@ question or finding no chat service emits no marker.
 on every call. Set it to a nonnegative integer to choose how many active questions
 to return in the usual domain-balanced order. The default is five. Zero returns an
 empty agenda. Changing the limit leaves the queue and resolved questions intact.
+
+`self_inquire` examines up to `curiosity.inquiry_limit` eligible questions
+per call (one by default). An explicit `max_wonders:` overrides that count.
+The optional native LLM helper submits each question as the GAIA service
+without tools, debate or provider pins. An offline host leaves attempts
+untouched. A partial turn, tool request, empty answer or wrong role leaves
+the question open. Provider exceptions reach the caller.
+
+An accepted answer closes the local inquiry with `resolution_source: :llm`
+and no measured gain. The full answer stays with the question. The result
+shows the first `curiosity.insight_preview_chars` characters (121 by default).
+With `write_to_apollo` enabled, the host may also record the answer as a
+private local inference attributed to Learning and its question ID. The
+result reports `apollo` as `stored`, `deduplicated`, `disabled`, `unavailable`
+or `failed`. A rejected write reports failure while retaining the local answer.
+
+Curiosity salience decays by hours. Twelve default 300-second timer callbacks
+apply one hour of decay. A standalone `decay_wonders` still defaults to one
+hour and accepts `hours_elapsed:` for explicit durations.
 
 ## Choosing a strategy from human decisions
 

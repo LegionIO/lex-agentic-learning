@@ -72,15 +72,13 @@ module Legion
                 active_wonders.select { |w| w[:domain] == domain.to_sym }
               end
 
-              def mark_resolved(wonder_id, resolution:, actual_gain: 0.5)
+              def mark_resolved(wonder_id, resolution:, actual_gain: 0.5, source: nil, **)
                 wonder = @wonders[wonder_id]
                 return nil unless wonder
 
-                @wonders[wonder_id] = wonder.merge(
-                  resolved:    true,
-                  resolution:  resolution,
-                  actual_gain: actual_gain
-                )
+                result = wonder.merge(resolved: true, resolution: resolution, actual_gain: actual_gain)
+                result[:resolution_source] = source if source
+                @wonders[wonder_id] = result
                 @resolved_count += 1
                 @domain_resolution_rates[wonder[:domain]][:resolved] += 1
                 @wonders[wonder_id]

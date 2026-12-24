@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.19] - 2026-12-24
+
+### Fixed
+- Use the native chat helper for self-inquiry and accept only completed assistant text. Attribute hypotheses to the model, report private local Apollo writes separately, and propagate provider errors. Apply the hourly salience rate according to each timer’s scheduled duration.
+
 ## [0.1.18] - 2026-12-24
 
 ### Fixed

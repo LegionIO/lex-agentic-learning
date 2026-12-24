@@ -10,6 +10,13 @@ module Legion
         module Curiosity
           module Actor
             class Decay < Legion::Extensions::Actors::Every
+              # Every sets its cadence only once. Use the same duration for
+              # decay until the host replaces this actor.
+              def initialize(**)
+                @scheduled_seconds = time
+                super
+              end
+
               def runner_class
                 Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curiosity
               end
@@ -18,7 +25,15 @@ module Legion
                 'decay_wonders'
               end
 
+              # Manual dispatch passes args to the local runner. Its rate is
+              # per hour and the timer interval is expressed in seconds.
+              def args(**)
+                { hours_elapsed: time.fdiv(3600) }
+              end
+
               def time(**)
+                return @scheduled_seconds if @scheduled_seconds
+
                 seconds = Legion::Extensions::Agentic::Learning.settings[:curiosity][:decay_interval]
                 return seconds if seconds.is_a?(Numeric) && seconds.real? && seconds.finite? && seconds.positive?
 

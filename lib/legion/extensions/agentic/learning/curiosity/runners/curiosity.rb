@@ -2,6 +2,7 @@
 
 require 'legion/logging'
 require 'legion/extensions/agentic/learning/settings'
+require 'legion/extensions/agentic/learning/version'
 
 module Legion
   module Extensions
@@ -17,7 +18,7 @@ module Legion
 
               def detect_gaps(prior_results: {}, **)
                 started = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
-                gaps = Helpers::GapDetector.detect(prior_results)
+                gaps = Legion::Extensions::Agentic::Learning::Curiosity::Helpers::GapDetector.detect(prior_results)
                 log.debug "[curiosity] detected #{gaps.size} knowledge gaps"
 
                 created = create_wonders_from_gaps(gaps)
@@ -31,7 +32,7 @@ module Legion
               def generate_wonder(question:, domain: :general, gap_type: :unknown,
                                   salience: 0.5, information_gain: 0.5,
                                   source_trace_ids: [], **)
-                wonder = Helpers::Wonder.new_wonder(
+                wonder = Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.new_wonder(
                   question: question, domain: domain, gap_type: gap_type,
                   salience: salience, information_gain: information_gain,
                   source_trace_ids: source_trace_ids
@@ -45,7 +46,9 @@ module Legion
                 wonder = wonder_store.get(wonder_id)
                 return { error: :not_found } unless wonder
                 return { error: :already_resolved } if wonder[:resolved]
-                return { error: :not_explorable, reason: :max_attempts } unless Helpers::Wonder.explorable?(wonder)
+                unless Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.explorable?(wonder)
+                  return { error: :not_explorable, reason: :max_attempts }
+                end
 
                 wonder_store.update(wonder_id, attempts: wonder[:attempts] + 1, last_explored_at: Time.now.utc)
                 log.info("Curiosity exploration started attempt=#{wonder[:attempts] + 1}")
@@ -105,93 +108,83 @@ module Legion
                 { pruned: pruned, remaining: remaining }
               end
 
-              # Autonomous self-inquiry: picks the top explorable wonder, asks the LLM,
-              # stores the insight in Apollo, and resolves the wonder.
-              # This closes the curiosity->intention->action loop so GAIA can act on
-              # her own questions rather than spinning indefinitely.
-              def self_inquire(max_wonders: 1, **)
-                candidates = wonder_store.active_wonders
-                                         .select { |w| Helpers::Wonder.explorable?(w) }
-                                         .sort_by { |w| -Helpers::Wonder.score(w) }
-                                         .first(max_wonders)
+              # Only a complete assistant reply can resolve the local question.
+              # The model's hypothesis is not a measured gain or partner fact.
+              def self_inquire(max_wonders: Legion::Extensions::Agentic::Learning.settings[:curiosity][:inquiry_limit], **)
+                raise ArgumentError, 'curiosity inquiry limit must be a nonnegative integer' unless max_wonders.is_a?(Integer) && max_wonders >= 0
 
+                wonders = Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder
+                candidates = wonder_store.active_wonders.select { |item| wonders.explorable?(item) }
+                                         .sort_by { |item| -wonders.score(item) }.first(max_wonders)
                 if candidates.empty?
                   log.debug('Curiosity inquiry skipped reason=no_explorable_wonders')
                   return { inquired: 0, reason: :no_explorable_wonders }
                 end
 
-                results = candidates.filter_map { |wonder| execute_self_inquiry(wonder) }
-                { inquired: results.size, results: results }
+                # Standalone Learning clients can run without the optional LLM runtime.
+                llm = Object.new.extend(Legion::LLM::Helper) if defined?(Legion::LLM::Helper)
+                unless llm&.llm_connected?
+                  log.warn('Curiosity inquiry deferred reason=llm_unavailable')
+                  return { success: false, inquired: 0, reason: :llm_unavailable, results: [] }
+                end
+
+                preview = Legion::Extensions::Agentic::Learning.settings[:curiosity][:insight_preview_chars]
+                raise ArgumentError, 'curiosity.insight_preview_chars must be a positive integer' unless preview.is_a?(Integer) && preview.positive?
+
+                results = candidates.map { |wonder| execute_self_inquiry(wonder: wonder, llm: llm, preview: preview) }
+                success = results.all? { |result| result[:resolved] && result[:apollo] != :failed }
+                { success: success, inquired: results.size, results: results }
               end
 
               private
 
               def wonder_store
-                @wonder_store ||= Helpers::WonderStore.new
+                @wonder_store ||= Legion::Extensions::Agentic::Learning::Curiosity::Helpers::WonderStore.new
               end
 
-              def execute_self_inquiry(wonder)
-                wonder_id = wonder[:wonder_id]
-                question  = wonder[:question]
-                domain    = wonder[:domain]
-
-                # Mark as being explored (increments attempts, sets cooldown)
+              def execute_self_inquiry(wonder:, llm:, preview:)
+                fields = wonder.slice(:wonder_id, :question, :domain)
+                id = fields.fetch(:wonder_id)
                 attempt = wonder[:attempts] + 1
-                wonder_store.update(wonder_id, attempts: attempt, last_explored_at: Time.now.utc)
-                log.debug("Curiosity inquiry started attempt=#{attempt}")
+                wonder_store.update(id, attempts: attempt, last_explored_at: Time.now.utc)
 
-                insight = query_llm_for_wonder(question, domain, wonder_id: wonder_id, attempt: attempt)
-
-                if insight
-                  store_insight_in_apollo(question, insight, domain)
-                  wonder_store.mark_resolved(wonder_id, resolution: insight, actual_gain: 0.6)
-                  log.info('Curiosity inquiry resolved')
-                  { wonder_id: wonder_id, question: question, domain: domain, resolved: true,
-                    insight: insight[0..120] }
-                else
-                  log.warn('Curiosity inquiry deferred reason=llm_unavailable')
-                  { wonder_id: wonder_id, question: question, domain: domain, resolved: false,
-                    reason: :llm_unavailable }
-                end
-              rescue StandardError => e
-                log.error "[curiosity:self_inquiry] error wonder=#{wonder[:wonder_id]} " \
-                          "error=#{e.class}: #{e.message}"
-                nil
-              end
-
-              def query_llm_for_wonder(question, domain, wonder_id: nil, attempt: nil)
-                prompt = build_self_inquiry_prompt(question, domain)
-
-                if defined?(Legion::LLM) && Legion::LLM.respond_to?(:chat)
-                  details = " wonder_id=#{wonder_id} attempt=#{attempt}" if wonder_id
-                  log.unknown('action=gaia_llm_call source=lex-agentic-learning operation=curiosity_self_inquiry ' \
-                              "api=chat input_bytes=#{prompt.bytesize}#{details}")
-                  result = Legion::LLM.chat( # rubocop:disable Legion/HelperMigration/DirectLlm
-                    message: prompt,
-                    caller:  {
-                      extension: 'lex-agentic-learning',
-                      operation: 'curiosity',
-                      phase:     'self_inquiry'
-                    }
-                  )
-                  text = extract_llm_text(result)
-                  return text if text && !text.empty?
+                prompt = build_self_inquiry_prompt(fields[:question], fields[:domain])
+                client = "lex-agentic-learning/#{Legion::Extensions::Agentic::Learning::VERSION}"
+                caller = {
+                  extension: 'lex-agentic-learning', operation: 'curiosity', phase: 'self_inquiry', mode: :curiosity,
+                  class: Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curiosity.name, client: client, user_agent: client,
+                  requested_by: { identity: 'gaia:mind', type: :service, credential: :internal }
+                }
+                log.unknown('action=gaia_llm_call source=lex-agentic-learning operation=curiosity_self_inquiry ' \
+                            "api=chat input_bytes=#{prompt.bytesize} wonder_id=#{id} attempt=#{attempt}")
+                response = llm.llm_chat(message: prompt, caller: caller, debate: false, tools: [], tool_choice: { mode: :none })
+                unless completed_answer?(response: response)
+                  log.warn("Curiosity inquiry deferred reason=no_completed_text wonder_id=#{id}")
+                  return fields.merge(resolved: false, reason: :no_completed_text)
                 end
 
-                nil
-              rescue StandardError => e
-                log.warn "[curiosity:self_inquiry] LLM query failed: #{e.class}: #{e.message}"
-                nil
+                current = wonder_store.get(id)
+                unless current && current[:attempts] == attempt && !current[:resolved]
+                  log.debug { "Curiosity inquiry skipped reason=stale_wonder wonder_id=#{id}" }
+                  return fields.merge(resolved: false, reason: :stale_wonder)
+                end
+
+                insight = response.message.fetch(:content).strip
+                wonder_store.mark_resolved(id, resolution: insight, actual_gain: nil, source: :llm)
+                storage = retain_hypothesis(wonder: fields, insight: insight)
+                log.info("Curiosity inquiry resolved source=llm wonder_id=#{id} apollo=#{storage}")
+                fields.merge(resolved: true, source: :llm, insight: insight[0, preview], apollo: storage)
               end
 
-              def extract_llm_text(result)
-                return result.strip if result.is_a?(String)
-                return result.content.to_s.strip if result.respond_to?(:content)
-                return nil unless result.is_a?(Hash)
+              def completed_answer?(response:)
+                return false unless response.is_a?(Legion::LLM::Inference::Response) && response.tools == []
+                return false unless response.stop.is_a?(Hash) && %i[end_turn stop_sequence].include?(response.stop[:reason])
 
-                text = result[:response] || result[:content] || result[:text] || result[:completion] ||
-                       result.dig(:message, :content) || result.dig('message', 'content')
-                text&.to_s&.strip
+                message = response.message
+                return false unless message.is_a?(Hash) && message[:role] == :assistant && Array(message[:tool_calls]).empty?
+
+                text = message[:content]
+                text.is_a?(String) && text.valid_encoding? && !text.strip.empty?
               end
 
               def build_self_inquiry_prompt(question, domain)
@@ -205,25 +198,36 @@ module Legion
                 PROMPT
               end
 
-              def store_insight_in_apollo(question, insight, domain)
-                return unless defined?(Legion::Apollo)
+              def retain_hypothesis(wonder:, insight:)
+                return :disabled unless Legion::Extensions::Agentic::Learning.settings[:write_to_apollo] == true
 
-                Legion::Apollo.ingest( # rubocop:disable Legion/HelperMigration/DirectKnowledge
-                  content:               "Self-inquiry insight [#{domain}]: #{question}\n\n#{insight}",
-                  tags:                  ['gaia-self-inquiry', "domain-#{domain}", 'autonomous-thought'],
-                  access_scope:          'private',
-                  identity_principal_id: nil
+                # The host knowledge helper is optional. A standalone question
+                # does not authorize a shared write or establish a human owner.
+                knowledge = Object.new.extend(Legion::Extensions::Helpers::Knowledge) if defined?(Legion::Extensions::Helpers::Knowledge)
+                return :unavailable unless knowledge&.knowledge_local_connected?
+
+                result = knowledge.ingest_knowledge(
+                  "Self-inquiry hypothesis [#{wonder[:domain]}] #{wonder[:wonder_id]}\n\n#{insight}",
+                  tags: ['gaia-self-inquiry', "domain-#{wonder[:domain]}", 'autonomous-thought'],
+                  source_agent: 'lex-agentic-learning', source_channel: 'curiosity',
+                  scope: :local, access_scope: 'private', is_inference: true,
+                  identity_principal_id: nil, identity_id: nil, identity_canonical_name: nil
                 )
-              rescue StandardError => e
-                log.warn "[curiosity:self_inquiry] Apollo ingest failed: #{e.class}: #{e.message}"
+                if result.is_a?(Hash) && result[:success] == true
+                  return :deduplicated if result[:mode] == :deduplicated
+                  return :stored if result[:mode] == :local && result[:id]
+                end
+
+                log.warn("Curiosity hypothesis not acknowledged wonder_id=#{wonder[:wonder_id]}")
+                :failed
               end
 
               def create_wonders_from_gaps(gaps)
                 gaps.each_with_object([]) do |gap, created|
                   next if duplicate_wonder?(gap)
 
-                  wonder = Helpers::Wonder.new_wonder(**gap.slice(:question, :domain, :gap_type,
-                                                                  :salience, :information_gain, :source_trace_ids))
+                  details = gap.slice(:question, :domain, :gap_type, :salience, :information_gain, :source_trace_ids)
+                  wonder = Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.new_wonder(**details)
                   wonder_store.store(wonder)
                   created << wonder
                 end
@@ -237,13 +241,13 @@ module Legion
                 { gaps_detected: gaps.size, wonders_created: created.size, curiosity_intensity: intensity,
                   top_wonders: top.map do |w|
                     { wonder_id: w[:wonder_id], question: w[:question],
-                                  score: Helpers::Wonder.score(w).round(3) }
+                                  score: Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.score(w).round(3) }
                   end,
                   active_count: active_count }
               end
 
               def build_resolve_result(wonder, resolved, actual_gain)
-                reward = actual_gain * Helpers::Constants::CURIOSITY_REWARD_MULTIPLIER
+                reward = actual_gain * Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::CURIOSITY_REWARD_MULTIPLIER
                 log.info("Curiosity question resolved gain=#{actual_gain.round(2)}")
                 { resolved: true, wonder_id: wonder[:wonder_id], actual_gain: actual_gain,
                   expected_gain: wonder[:information_gain], reward: reward,
@@ -252,13 +256,13 @@ module Legion
 
               def format_wonder(wonder)
                 { wonder_id: wonder[:wonder_id], question: wonder[:question], domain: wonder[:domain],
-                  gap_type: wonder[:gap_type], score: Helpers::Wonder.score(wonder).round(3),
-                  attempts: wonder[:attempts], explorable: Helpers::Wonder.explorable?(wonder),
+                  gap_type: wonder[:gap_type], score: Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.score(wonder).round(3),
+                  attempts: wonder[:attempts], explorable: Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.explorable?(wonder),
                   created_at: wonder[:created_at] }
               end
 
               def format_agenda_item(wonder)
-                { type: :curious, source: :curiosity, weight: Helpers::Wonder.score(wonder),
+                { type: :curious, source: :curiosity, weight: Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.score(wonder),
                   summary: wonder[:question],
                   metadata: { wonder_id: wonder[:wonder_id], domain: wonder[:domain],
                                gap_type: wonder[:gap_type] } }
@@ -268,9 +272,9 @@ module Legion
                 active = wonder_store.active_count
                 return 0.0 if active.zero?
 
-                fullness = active.to_f / Helpers::Constants::MAX_WONDERS
+                fullness = active.to_f / Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::MAX_WONDERS
                 avg_salience = wonder_store.active_wonders.sum { |w| w[:salience] } / active
-                explorable = wonder_store.active_wonders.count { |w| Helpers::Wonder.explorable?(w) }
+                explorable = wonder_store.active_wonders.count { |w| Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.explorable?(w) }
                 ((fullness * 0.3) + (avg_salience * 0.4) + ((explorable.to_f / active) * 0.3)).clamp(0.0, 1.0)
               end
 
@@ -278,7 +282,9 @@ module Legion
                 groups = wonder_store.active_wonders.group_by { |w| w[:domain] }
                 return nil if groups.empty?
 
-                groups.max_by { |_, wonders| wonders.sum { |w| Helpers::Wonder.score(w) } }&.first
+                groups.max_by do |_, wonders|
+                  wonders.sum { |item| Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.score(item) }
+                end&.first
               end
 
               def duplicate_wonder?(gap)

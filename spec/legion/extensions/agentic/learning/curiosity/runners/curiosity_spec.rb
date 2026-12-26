@@ -407,6 +407,17 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curios
       expect(recorded).to be_empty
     end
 
+    it 'defers without spending an attempt for an incompatible chat helper' do
+      stub_const('Legion::LLM::Helper', Module.new do
+        define_method(:llm_connected?) { true }
+        define_method(:llm_chat) { |_message, _caller: nil| raise 'must not be called' }
+      end)
+
+      expect(client.self_inquire).to include(success: false, inquired: 0, reason: :llm_helper_incompatible)
+      expect(client.wonder_store.get(wonder[:wonder_id])).to include(attempts: 0, resolved: false)
+      expect(events).to be_empty
+    end
+
     it 'honors disabled inquiry and rejects malformed limits before dispatch' do
       policy = { agentic: { learning: { curiosity: { inquiry_limit: 0 } } } }
       Legion::Settings.with_overlay(extensions: policy) do

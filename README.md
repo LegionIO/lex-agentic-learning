@@ -106,6 +106,9 @@ Cancellation returns `task.cancelled`. Neither teaches a technical failure.
 Other deferred results can signal a storage problem and remain visible as
 failed attempts.
 Standalone calls keep their original symbolic statuses.
+The wire statuses require a host that canonicalizes runner outcomes
+(`Legion::Runner::Outcome`). Older hosts receive the standalone symbolic
+disposition instead of a status they could misclassify as completed.
 
 Under `extensions.agentic.learning.turn_jobs`, `max_pending` defaults to 16
 queued and running turns together. Zero disables admission. `queue_timeout`
@@ -158,6 +161,9 @@ The optional native LLM helper submits each question as the GAIA service
 without tools, debate or provider pins. An offline host leaves attempts
 untouched. A partial turn, tool request, empty answer or wrong role leaves
 the question open. Provider exceptions reach the caller.
+The optional helper must accept the keyword chat contract (legion-llm 0.16.61
+or newer); older helpers are reported as unavailable before any attempt is
+spent.
 
 An accepted answer closes the local inquiry with `resolution_source: :llm`
 and no measured gain. The full answer stays with the question. The result

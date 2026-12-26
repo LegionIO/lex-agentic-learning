@@ -86,7 +86,7 @@ module Legion
                 reward = actual_gain * multiplier
                 raise ArgumentError, 'curiosity reward must be finite' unless reward.finite?
 
-                resolved = wonder_store.mark_resolved(wonder_id, resolution: resolution, actual_gain: actual_gain)
+                resolved = wonder_store.mark_resolved(wonder_id: wonder_id, resolution: resolution, actual_gain: actual_gain)
                 build_resolve_result(wonder, resolved, actual_gain, reward: reward)
               end
 
@@ -138,7 +138,8 @@ module Legion
 
                 wonders = Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder
                 candidates = wonder_store.active_wonders.select { |item| wonders.explorable?(item) }
-                                         .sort_by { |item| -wonders.score(item) }.first(max_wonders)
+                                         .sort_by { |item| -wonders.score(item) }
+                candidates = candidates.first([max_wonders, candidates.size].min)
                 if candidates.empty?
                   log.debug('Curiosity inquiry skipped reason=no_explorable_wonders')
                   return { inquired: 0, reason: :no_explorable_wonders }
@@ -149,6 +150,11 @@ module Legion
                 unless llm&.llm_connected?
                   log.warn('Curiosity inquiry deferred reason=llm_unavailable')
                   return { success: false, inquired: 0, reason: :llm_unavailable, results: [] }
+                end
+
+                unless llm_chat_compatible?(llm: llm)
+                  log.warn('Curiosity inquiry deferred reason=llm_helper_incompatible')
+                  return { success: false, inquired: 0, reason: :llm_helper_incompatible, results: [] }
                 end
 
                 preview = Legion::Extensions::Agentic::Learning.settings[:curiosity][:insight_preview_chars]
@@ -193,10 +199,10 @@ module Legion
                 end
 
                 insight = response.message.fetch(:content).strip
-                wonder_store.mark_resolved(id, resolution: insight, actual_gain: nil, source: :llm)
+                wonder_store.mark_resolved(wonder_id: id, resolution: insight, actual_gain: nil, source: :llm)
                 storage = retain_hypothesis(wonder: fields, insight: insight)
                 log.info("Curiosity inquiry resolved source=llm wonder_id=#{id} apollo=#{storage}")
-                fields.merge(resolved: true, source: :llm, insight: insight[0, preview], apollo: storage)
+                fields.merge(resolved: true, source: :llm, insight: insight[0, [preview, insight.length].min], apollo: storage)
               end
 
               def completed_answer?(response:)
@@ -316,6 +322,15 @@ module Legion
                 end
 
                 raise ArgumentError, 'curiosity.intensity_weights must have fullness, salience and explorable fractions summing to one'
+              end
+
+              def llm_chat_compatible?(llm:, **)
+                parameters = llm.method(:llm_chat).parameters
+                return true if parameters.any? { |kind, _| kind == :keyrest }
+
+                required = %i[message caller debate tools tool_choice]
+                keywords = parameters.filter_map { |kind, name| name if %i[key keyreq].include?(kind) }
+                required.all? { |name| keywords.include?(name) }
               end
 
               def top_curiosity_domain

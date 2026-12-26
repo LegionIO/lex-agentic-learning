@@ -1,6 +1,6 @@
 # lex-agentic-learning
 
-The 15 modules under `Legion::Extensions::Agentic::Learning` cover learning, adaptation and knowledge acquisition. Version 0.1.16 registers [defaults](lib/legion/extensions/agentic/learning/settings.rb) under `extensions.agentic.learning`. See the [README](README.md) for the full module list, examples and verification commands.
+The 15 modules under `Legion::Extensions::Agentic::Learning` cover learning, adaptation and knowledge acquisition. Version 0.1.22 registers [defaults](lib/legion/extensions/agentic/learning/settings.rb) under `extensions.agentic.learning`. See the [README](README.md) for the full module list, examples and verification commands.
 
 ## Key Sub-Modules
 

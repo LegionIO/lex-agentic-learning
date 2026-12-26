@@ -34,16 +34,14 @@ module Legion
 
               return unavailable_outcomes(reason: :disabled) if learning[:enabled] == false || policy[:enabled] != true || learning[:write_to_apollo] != true
 
-              source = policy.fetch(:observer_source)
-              unless source.is_a?(String) && source.ascii_only? && source.match?(/\A[A-Za-z0-9][A-Za-z0-9_:.-]{0,127}\z/)
-                raise ArgumentError, 'outcome_listener.observer_source must identify a task observer'
-              end
+              source = policy[:observer_source]
+              validate_observer_source!(source: source)
 
-              limit = policy.fetch(:history_limit)
+              limit = policy[:history_limit]
               validate_delivery!(limit: limit)
               excluded = excluded_situations(operations: exclude_operations)
               unless excluded.empty?
-                scan_limit = policy.fetch(:history_scan_limit)
+                scan_limit = policy[:history_scan_limit]
                 unless scan_limit.is_a?(Integer) && scan_limit >= limit
                   raise ArgumentError, 'outcome_listener.history_scan_limit must be an integer at least as large as history_limit'
                 end

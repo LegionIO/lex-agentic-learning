@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.22] - 2026-12-26
+
+### Fixed
+- Require the keyword-compatible optional chat helper before spending a self-inquiry attempt.
+- Keep older-host turn dispositions standalone, preserve tracked receipt retries and identity across settings changes, serialize tracked publication ordering, and drain all retired cleanup callbacks.
+- Make wonder resolution keyword-only and validate observer delivery settings before mutation.
+
+### Changed
+- Describe both turn status shapes and use bracket reads for registered listener settings.
+
 ## [0.1.21] - 2026-12-24
 
 ### Changed

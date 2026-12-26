@@ -372,6 +372,15 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
       end
     end
 
+    it 'rejects an invalid observer source before mutating models or history' do
+      [false, nil, '', 'bad source', 'x' * 129].each do |invalid|
+        listener[:observer_source] = invalid
+        expect { client.process_outcome(**completed_payload, message_id: 'same') }.to raise_error(ArgumentError, /observer_source/)
+      end
+      expect(Legion::Extensions::Agentic::Learning::OutcomeListener::Client.processed_outcomes).to be_empty
+      expect(Legion::Extensions::Agentic::Learning::OutcomeListener::Client.meta_client.meta_learning_stats[:episode_count]).to eq(0)
+    end
+
     it 'rejects an invalid model policy before mutating a model or the shared delivery index' do
       [{ history_limit: 0 }, { history_limit: 1001 }, { history_limit: '2' }, { default_difficulty: -0.1 },
        { success_confidence: nil }, { failure_confidence: Float::INFINITY }, { default_difficulty: Float::NAN }].each do |invalid|

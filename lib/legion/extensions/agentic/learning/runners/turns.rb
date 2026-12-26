@@ -21,7 +21,10 @@ module Legion
                          remote_invocable: false,
                          mcp_exposed:      false,
                          inputs:           { operation_id: { type: :string, required: true } },
-                         outputs:          { success: { type: :boolean }, status: { type: :symbol } }
+                         outputs:          {
+                           success: { type: :boolean },
+                           status:  { type: %i[symbol string], description: 'Standalone or host task status.' }
+                         }
             end
 
             def interpret(operation_id:, **metadata)

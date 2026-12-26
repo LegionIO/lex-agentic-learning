@@ -14,7 +14,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
   let(:runner) { 'Legion::Extensions::Garden::Runners::Seeds' }
   let(:receipt) { { source_agent: source, runner_class: runner, function: 'grow', status: 'task.failed', message_id: Digest::SHA256.hexdigest('first') } }
   let(:timestamp) { Time.utc(2026, 1, 1) }
-  let(:observer) { learning.fetch(:outcome_listener) }
+  let(:observer) { learning[:outcome_listener] }
 
   before do
     described_class.reset!
@@ -88,6 +88,25 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
     expect(rows.last[:content]).to eq(rows.first[:content])
     rows.last.update(created_at: Time.utc(2026, 1, 9).iso8601(3))
     expect(client.technical_outcomes).to include(invocation_count: 1, outcomes: [hash_including(at: timestamp.to_i)])
+  end
+  it 'keeps tracked receipt content stable when confidence changes across restart' do
+    allow(Legion::Apollo::Local).to receive(:ingest) do |**options|
+      existing = Legion::Data::Model::Local::Apollo::Knowledge.where(content: options[:content]).first
+      next({ success: true, mode: :deduplicated }) if existing
+
+      row = options.slice(:content, :source_agent, :source_channel, :access_scope)
+      row.merge!(tags: Legion::JSON.dump(options[:tags]), created_at: timestamp.iso8601(3), expires_at: Time.utc(2099).iso8601(3))
+      { success: true, id: Legion::Data::Model::Local::Apollo::Knowledge.insert(row) }
+    end
+    expect(client.process_outcome(**receipt)).to include(lesson_status: :stored)
+    described_class.reset!
+    observer[:failure_confidence] = 0.6
+    observer[:history_limit] = 1
+
+    expect(client.process_outcome(**receipt)).to include(lesson_status: :deduplicated)
+    rows = Legion::Data::Model::Local::Apollo::Knowledge.order(:id).all
+    expect(rows.size).to eq(1)
+    expect(rows.first[:content]).not_to include('confidence')
   end
 
   describe 'operation exclusions' do
@@ -213,6 +232,16 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
     expect(Legion::Apollo::Local).to have_received(:ingest).exactly(3).times
     expect(described_class.meta_client.meta_learning_stats[:episode_count]).to eq(1)
   end
+  it 'keeps a pending receipt retryable while publication policy blocks it' do
+    allow(Legion::Apollo::Local).to receive(:ingest).and_return(nil, { success: true, id: 92 })
+    expect(client.process_outcome(**receipt)).to include(lesson_status: :unacknowledged)
+    learning[:write_to_apollo] = false
+    expect(client.process_outcome(**receipt)).to include(skipped: true, reason: :duplicate_outcome)
+    learning[:write_to_apollo] = true
+    expect(client.process_outcome(**receipt)).to include(skipped: true, lesson_status: :stored)
+    expect(Legion::Apollo::Local).to have_received(:ingest).twice
+    expect(described_class.meta_client.meta_learning_stats[:episode_count]).to eq(1)
+  end
 
   it 'rejects an altered redelivery and a stale failure after a newer recovery' do
     allow(Legion::Apollo::Local).to receive(:ingest).and_return(nil, { success: true, id: 13 })
@@ -253,6 +282,28 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
     observer[:enabled] = true
     [first, second].each { |event| expect(client.process_outcome(**event)).to include(lesson_status: :stored) }
     expect(described_class.meta_client.meta_learning_stats[:episode_count]).to eq(2)
+  end
+  it 'keeps recovery publication after an older tracked write pauses' do
+    first = receipt
+    second = receipt.merge(status: 'task.completed', message_id: Digest::SHA256.hexdigest('second'))
+    paused = Queue.new
+    release = Queue.new
+    allow(Legion::Apollo::Local).to receive(:ingest) do |**options|
+      paused << true if options[:content].include?(first[:message_id])
+      release.pop if options[:content].include?(first[:message_id])
+      row = options.slice(:content, :source_agent, :source_channel, :access_scope)
+      row.merge!(tags: Legion::JSON.dump(options[:tags]), created_at: timestamp.iso8601(3), expires_at: Time.utc(2099).iso8601(3))
+      { success: true, id: Legion::Data::Model::Local::Apollo::Knowledge.insert(row) }
+    end
+
+    older = Thread.new { client.process_outcome(**first) }
+    expect(paused.pop(timeout: 4)).to be(true)
+    newer = Thread.new { client.process_outcome(**second) }
+    release << true
+    expect(older.join(4)&.value).to include(lesson_status: :stored)
+    expect(newer.join(4)&.value).to include(lesson_status: :stored)
+    rows = Legion::Data::Model::Local::Apollo::Knowledge.order(:id).all
+    expect(Legion::JSON.load(rows.last[:content])).to include(outcome: 'success')
   end
 
   it 'checks policy and provider availability before any query' do

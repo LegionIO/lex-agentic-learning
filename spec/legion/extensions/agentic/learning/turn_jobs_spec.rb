@@ -10,7 +10,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::TurnJobs do
   let(:runner) { Legion::Extensions::Agentic::Learning::Runners::Turns }
   let(:target) { { runner_module: runner, class_methods: { interpret: {} } } }
   let(:handle) { double('Learning registration', dispatchable?: true) }
-  let(:principal) { Legion::Rbac::Principal.new('installation', :worker) }
+  let(:principal) { Legion::Rbac::Principal.new(id: 'installation', type: :worker) }
   let(:queue) { [] }
   let(:calls) { [] }
   let(:releases) { [] }
@@ -25,7 +25,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::TurnJobs do
   before do
     stub_const('Legion::Dispatch', Module.new)
     stub_const('Legion::Ingress', Module.new)
-    stub_const('Legion::Rbac::Principal', Struct.new(:id, :type))
+    stub_const('Legion::Rbac::Principal', Struct.new(:id, :type, keyword_init: true))
     allow(Legion::Extensions).to receive(:extension_handle).with('lex-agentic-learning').and_return(handle)
     allow(extension).to receive(:runners).and_return(turns: target)
     allow(Legion::Dispatch).to receive(:submit) do |&work|
@@ -90,7 +90,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::TurnJobs do
 
   it 'rejects non-workers and callbacks requiring arguments before scheduling' do
     expect(submit(principal: nil)).to include(status: :invalid)
-    expect(submit(principal: Legion::Rbac::Principal.new('reader', :human))).to include(status: :invalid)
+    expect(submit(principal: Legion::Rbac::Principal.new(id: 'reader', type: :human))).to include(status: :invalid)
     expect(submit(operation: ->(input:) { input })).to include(status: :invalid)
     expect(submit(operation: :unknown)).to include(status: :invalid)
     expect(queue).to be_empty
@@ -118,6 +118,17 @@ RSpec.describe Legion::Extensions::Agentic::Learning::TurnJobs do
     expect(queue.last.call).to include(status: :learned)
     expect(calls.last).to eq({})
     expect(submit(operation: ->(current:) { current.call })).to include(status: :invalid)
+  end
+  it 'drains every retired cleanup before re-raising the first failure' do
+    first = RuntimeError.new('first cleanup broken')
+    second = IOError.new('second cleanup broken')
+    submit(cleanup: -> { raise first })
+    submit(cleanup: -> { releases << :second })
+    submit(cleanup: -> { raise second })
+    expect(described_class).to receive(:handle_exception).with(second, level: :warn, operation: :turn_reset_cleanup)
+
+    expect { described_class.reset! }.to raise_error(RuntimeError) { |error| expect(error).to equal(first) }
+    expect(releases).to eq([:second])
   end
 
   %i[reset replacement disabled during_lookup].each do |change|
@@ -165,6 +176,8 @@ RSpec.describe Legion::Extensions::Agentic::Learning::TurnJobs do
     let(:task) { { task_id: 71, runner_class: runner.name, function: 'interpret' } }
 
     before do
+      stub_const('Legion::Runner', Module.new)
+      stub_const('Legion::Runner::Outcome', Module.new)
       stub_const('Legion::Context', Module.new)
       allow(Legion::Context).to receive(:current_task_context).and_return(task)
     end
@@ -211,6 +224,22 @@ RSpec.describe Legion::Extensions::Agentic::Learning::TurnJobs do
         submit(operation: -> { { success: false, status: :stale } })
         expect(queue.last.call).to eq(success: false, status: :stale)
       end
+    end
+  end
+  context 'when the host lacks runner outcome canonicalization' do
+    let(:task) { { task_id: 71, runner_class: runner.name, function: 'interpret' } }
+
+    before do
+      stub_const('Legion::Context', Module.new)
+      allow(Legion::Context).to receive(:current_task_context).and_return(task)
+    end
+
+    it 'keeps standalone dispositions for older hosts' do
+      expect(defined?(Legion::Runner::Outcome)).to be_nil
+      submit(operation: -> { { success: false, status: :stale } })
+      expect(queue.last.call).to eq(success: false, status: :stale)
+      submit(operation: -> { { success: false, status: :cancelled } })
+      expect(queue.last.call).to eq(success: false, status: :cancelled)
     end
   end
 

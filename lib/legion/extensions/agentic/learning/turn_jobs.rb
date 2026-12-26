@@ -71,7 +71,20 @@ module Legion
             def reset!(**)
               retired = registry.get_and_set({ generation: Object.new, jobs: {}.freeze }.freeze)
               log.debug("Turn admission reset pending=#{retired[:jobs].size}")
-              retired[:jobs].each_value { |job| cancel(nil, job[:callbacks]) }
+              failures = []
+              retired[:jobs].each_value do |job|
+                cancel(nil, job[:callbacks])
+              rescue StandardError => e
+                failures << e
+              end
+
+              # Drain every retired reservation before surfacing the first
+              # failure. Otherwise the remaining cleanups are unreachable.
+              unless failures.empty?
+                failures[1..].each { |failure| handle_exception(failure, level: :warn, operation: :turn_reset_cleanup) }
+                raise failures.first
+              end
+
               nil
             end
 
@@ -111,6 +124,10 @@ module Legion
             # identify an expired operation that never started.
             def task_receipt(result:, task_id:, reason:, **)
               return result unless %i[stale cancelled expired ineligible].include?(reason)
+              # Wire statuses are honored only by hosts that canonicalize
+              # runner outcomes. An older host marks the task completed, so
+              # keep the standalone result it can still interpret.
+              return result unless defined?(Legion::Runner::Outcome)
               return result unless task_id && defined?(Legion::Context.current_task_context)
 
               task = Legion::Context.current_task_context

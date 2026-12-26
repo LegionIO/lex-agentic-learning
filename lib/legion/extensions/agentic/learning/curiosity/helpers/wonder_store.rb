@@ -105,7 +105,7 @@ module Legion
                 active_wonders.select { |w| w[:domain] == domain.to_sym }
               end
 
-              def mark_resolved(wonder_id, resolution:,
+              def mark_resolved(wonder_id:, resolution:,
                                 actual_gain: Legion::Extensions::Agentic::Learning.settings[:curiosity][:default_actual_gain], source: nil, **)
                 wonder = @wonders[wonder_id]
                 return nil unless wonder

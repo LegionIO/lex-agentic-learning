@@ -85,12 +85,14 @@ module Legion
               def list_chrysalises(engine: nil, **)
                 engine ||= default_engine
                 all = engine.instance_variable_get(:@chrysalises) || {}
+                log.debug("Chrysalises listed count=#{all.size}")
                 { success: true, chrysalises: all.values.map(&:to_h), count: all.size }
               end
 
               def metamorphosis_status(engine: nil, **)
                 engine ||= default_engine
                 report = engine.metamorphosis_report
+                log.debug("Metamorphosis total=#{report[:total_chrysalises]} transforming=#{report[:transforming_count]} emerged=#{report[:butterflies_count]}")
                 { success: true }.merge(report)
               end
 

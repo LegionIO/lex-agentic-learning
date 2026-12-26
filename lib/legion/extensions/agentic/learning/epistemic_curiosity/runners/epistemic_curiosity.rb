@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'legion/logging'
+
 module Legion
   module Extensions
     module Agentic
@@ -7,6 +9,7 @@ module Legion
         module EpistemicCuriosity
           module Runners
             module EpistemicCuriosity
+              include Legion::Logging::Helper
               include Legion::Extensions::Helpers::Lex if Legion::Extensions.const_defined?(:Helpers, false) &&
                                                           Legion::Extensions::Helpers.const_defined?(:Lex, false)
 
@@ -83,10 +86,13 @@ module Legion
               end
 
               def curiosity_status(**)
+                open_count = engine.open_gaps.size
+                resolved_count = engine.resolved_gaps.size
+                log.debug("Knowledge gap status open=#{open_count} resolved=#{resolved_count}")
                 {
-                  total_gaps:             engine.open_gaps.size + engine.resolved_gaps.size,
-                  open_gaps:              engine.open_gaps.size,
-                  resolved_gaps:          engine.resolved_gaps.size,
+                  total_gaps:             open_count + resolved_count,
+                  open_gaps:              open_count,
+                  resolved_gaps:          resolved_count,
                   information_debt:       engine.information_debt,
                   exploration_efficiency: engine.exploration_efficiency
                 }

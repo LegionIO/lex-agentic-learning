@@ -1,6 +1,6 @@
 # lex-agentic-learning
 
-The 15 modules under `Legion::Extensions::Agentic::Learning` cover learning, adaptation and knowledge acquisition. Version 0.1.15 registers [defaults](lib/legion/extensions/agentic/learning/settings.rb) under `extensions.agentic.learning`. See the [README](README.md) for the full module list, examples and verification commands.
+The 15 modules under `Legion::Extensions::Agentic::Learning` cover learning, adaptation and knowledge acquisition. Version 0.1.22 registers [defaults](lib/legion/extensions/agentic/learning/settings.rb) under `extensions.agentic.learning`. See the [README](README.md) for the full module list, examples and verification commands.
 
 ## Key Sub-Modules
 
@@ -18,6 +18,7 @@ The 15 modules under `Legion::Extensions::Agentic::Learning` cover learning, ada
 
 - GAIA maps Curiosity's `detect_gaps` to `working_memory_integration`. OutcomeListener receives events through a subscription.
 - `Legion::Extensions::Agentic::Learning::Runners::Forecast.forecast_follow_up(task:, episodes:)` is local. Supply independent conversations for one partnership. A prediction cites at most four evidence IDs.
+- `Legion::Extensions::Agentic::Learning::TurnJobs.submit` uses the host's Dispatch and Ingress for `Runners::Turns.interpret`. Pass optional `conversation_id:` and `exchange_id:` for native logging. Only the opaque operation ID enters the tracked job. Keep technical outcomes separate from human evidence and call `TurnJobs.reset!` when the host retires.
 - `Legion::Extensions::Agentic::Learning::PreferenceLearning::Helpers::StrategyChoice.choose` replays explicit judgments. Keep each relationship separate. Technical success alone cannot establish that the partner found a result helpful.
 - The outcome runner accepts keyword fields. The standalone client also accepts a task envelope. Identified redeliveries share a bounded process-local history across clients.
 
@@ -40,10 +41,11 @@ The optional nested `OutcomeListener` subscription requires a host binding and c
 
 | Gem | Purpose |
 |---|---|
+| `concurrent-ruby` >= 1.2 | Atomic turn admission and cancellation |
 | `legion-cache` >= 1.3.11 | Cache access |
 | `legion-crypt` >= 1.4.9 | Encryption/Vault |
 | `legion-data` >= 1.4.17 | DB persistence |
 | `legion-json` >= 1.2.1 | JSON serialization |
-| `legion-logging` >= 1.5.0 | Logging |
+| `legion-logging` >= 1.5.6 | Turn job logging with conversation and exchange IDs |
 | `legion-settings` >= 1.4.5 | Settings |
 | `legion-transport` >= 1.3.9 | AMQP |

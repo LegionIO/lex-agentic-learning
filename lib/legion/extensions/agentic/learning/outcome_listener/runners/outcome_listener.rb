@@ -21,6 +21,7 @@ module Legion
               include Legion::JSON::Helper
 
               def process_outcome(**payload)
+                started = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
                 statuses = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::TERMINAL_STATUSES
                 return skip_outcome(:unrecognized_status) unless statuses.include?(payload[:status].to_s)
                 return skip_outcome(:missing_task_context) unless valid_task_context?(payload)
@@ -32,23 +33,61 @@ module Legion
 
                 limit, difficulty, completed, failed = listener.values_at(:history_limit, :default_difficulty, :success_confidence, :failure_confidence)
                 validate_delivery!(limit: limit, default_difficulty: difficulty, success_confidence: completed, failure_confidence: failed)
+                validate_observer_source!(source: listener[:observer_source])
 
-                result = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.outcome_mutex.synchronize do
-                  process_unique_outcome(payload, limit: limit, default_difficulty: difficulty)
+                log.debug("Outcome received identified=#{!payload[:message_id].to_s.strip.empty?} history_limit=#{limit}")
+                state = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState
+                result, receipt = state.outcome_mutex.synchronize do
+                  process_unique_outcome(payload: payload, limit: limit, default_difficulty: difficulty, observer: listener[:observer_source])
                 end
                 # Never hold the shared model lock across an Apollo call.
-                return result unless result[:success] && !result[:skipped] && learning[:write_to_apollo] == true
+                if result[:skipped] && !receipt
+                  log.debug('Outcome skipped reason=duplicate_outcome')
+                  return result
+                end
 
-                add_lesson(result, payload, confidence: result[:outcome] ? completed : failed, threshold: learning[:min_lesson_severity])
-                result
+                if result[:success] && learning[:write_to_apollo] == true
+                  add_lesson(result: result, payload: payload, confidence: result[:outcome] ? completed : failed,
+                             threshold: learning[:min_lesson_severity], receipt: receipt)
+                end
+                finish_outcome(result: result, receipt: receipt, status: payload[:status], started: started)
               rescue IOError, SystemCallError => e
                 handle_exception(e, level: :warn, operation: :outcome_lesson_policy)
+                settle_pending(receipt: receipt, result: result, status: payload[:status])
                 # Without model settings, leave the delivery unprocessed. A publication failure
                 # after model updates must preserve the technical result.
                 result || skip_outcome(:settings_unavailable)
               end
 
               private
+
+              def finish_outcome(result:, receipt:, status:, started:, **)
+                settle_pending(receipt: receipt, result: result, status: status)
+                duration_ms = ((::Process.clock_gettime(::Process::CLOCK_MONOTONIC) - started) * 1000).round(2)
+                if result[:skipped]
+                  log.info("Outcome lesson redelivered lesson_status=#{result[:lesson_status] || :skipped} duration_ms=#{duration_ms}")
+                elsif result[:success]
+                  log.info("Outcome learned task_success=#{result[:outcome]} lesson_prepared=#{result[:updates].key?(:lesson)} " \
+                           "lesson_status=#{result[:lesson_status] || :skipped} duration_ms=#{duration_ms}")
+                else
+                  log.warn("Outcome update failed reason=model_update duration_ms=#{duration_ms}")
+                end
+                result
+              end
+
+              def settle_pending(receipt:, result:, status:, **)
+                return unless receipt
+                return if %i[stored deduplicated superseded].include?(result[:lesson_status])
+
+                state = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState
+                state.outcome_mutex.synchronize { receipt[:pending] = status.to_s.dup.freeze }
+              end
+
+              def validate_observer_source!(source:, **)
+                return if source.is_a?(String) && source.ascii_only? && source.match?(/\A[A-Za-z0-9][A-Za-z0-9_:.-]{0,127}\z/)
+
+                raise ArgumentError, 'outcome_listener.observer_source must identify a task observer'
+              end
 
               def validate_delivery!(limit:, **fractions)
                 raise ArgumentError, 'outcome_listener.history_limit must be an integer from 1 to 1000' unless limit.is_a?(Integer) && limit.between?(1, 1000)
@@ -61,6 +100,11 @@ module Legion
               end
 
               def skip_outcome(reason)
+                if reason == :disabled
+                  log.debug('Outcome skipped reason=disabled')
+                else
+                  log.warn("Outcome skipped reason=#{reason}")
+                end
                 { success: false, skipped: true, reason: reason, outcome: nil }
               end
 
@@ -71,20 +115,42 @@ module Legion
                   function.ascii_only? && function.match?(/\A[A-Za-z_]\w{0,127}[?!]?\z/)
               end
 
-              def process_unique_outcome(payload, limit:, default_difficulty:)
+              def process_unique_outcome(payload:, limit:, default_difficulty:, observer:, **)
                 history = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.processed_outcomes
                 history.shift while history.size > limit
                 message_id = payload[:message_id].to_s
-                return update_models(payload, default_difficulty: default_difficulty) if message_id.strip.empty?
+                return [update_models(payload, default_difficulty: default_difficulty), nil] if message_id.strip.empty?
 
                 source = payload[:source_agent] || payload[:agent_id]
                 key = [source.to_s.dup.freeze, message_id.dup.freeze]
-                return history[key].merge(skipped: true, reason: :duplicate_outcome) if history.key?(key)
+                target = "#{source}##{payload[:runner_class]}##{payload[:function]}".freeze if observer_receipt?(payload: payload, source: observer)
+                return redelivery(history: history, entry: history.fetch(key), target: target, status: payload[:status].to_s) if history.key?(key)
 
                 result = update_models(payload, default_difficulty: default_difficulty)
-                history[key] = result.slice(:success, :domain, :outcome, :evidence)
+                entry = result.slice(:success, :domain, :outcome, :evidence)
+                entry[:target] = target if target
+                history[key] = entry
                 history.shift if history.size > limit
-                result
+                [result, target && entry]
+              end
+
+              # Claim only a failed publication. The original model update stands.
+              # Replaying an older failure after recovery would reopen a closed check.
+              def redelivery(history:, entry:, target:, status:, **)
+                result = entry.slice(:success, :domain, :outcome, :evidence).merge(skipped: true, reason: :duplicate_outcome)
+                return [result, nil] unless target && entry[:target] == target && entry[:pending] == status
+                return [result, nil] if superseded?(history: history, entry: entry)
+
+                entry.delete(:pending)
+                [result, entry]
+              end
+
+              def superseded?(history:, entry:, **)
+                history.values.reverse_each do |newer|
+                  break if newer.equal?(entry)
+                  return true if newer[:target] == entry[:target] && newer[:outcome] != entry[:outcome]
+                end
+                false
               end
 
               def update_models(payload, default_difficulty:)
@@ -97,12 +163,11 @@ module Legion
                 updates[:learning_rate] = update_learning_rate_model(domain, success)
                 updates[:scaffolding] = update_scaffolding_model(domain, success, payload, default_difficulty: default_difficulty)
 
-                log.debug "[outcome_listener] domain=#{domain} success=#{success} updates=#{updates.keys}"
                 { success: updates.values.all? { |update| update.is_a?(Hash) && !update.key?(:error) },
                   domain: domain, outcome: success, evidence: :technical_execution, updates: updates }
               end
 
-              def add_lesson(result, payload, confidence:, threshold:)
+              def add_lesson(result:, payload:, confidence:, threshold:, receipt:, **)
                 return unless threshold.is_a?(Numeric) && threshold.real? && threshold.finite? && threshold.between?(0.0, 1.0)
                 return if confidence < threshold
 
@@ -115,12 +180,54 @@ module Legion
                   success: result[:outcome], source_agent: source, confidence: confidence
                 )
 
-                result[:updates][:lesson] = lesson
+                result[:updates][:lesson] = lesson unless result[:skipped]
+                result[:lesson_status] = :unavailable
                 # Standalone GAIA can load only the optional local writer. A
                 # reference-only install has the namespace but cannot ingest.
                 return unless defined?(Legion::Apollo::Local) && Legion::Apollo::Local.respond_to?(:ingest)
 
-                write_apollo_lesson(writer: Legion::Apollo::Local, lesson: lesson, source_agent: source)
+                if receipt
+                  publish_tracked_lesson(result: result, payload: payload, receipt: receipt, lesson: lesson, source: source)
+                else
+                  response = write_apollo_lesson(writer: Legion::Apollo::Local, lesson: lesson, source_agent: source)
+                  result[:lesson_status] = lesson_status(response: response)
+                end
+                return unless result[:lesson_status] == :unacknowledged
+
+                log.warn("Outcome lesson unacknowledged runner=#{payload[:runner_class]} function=#{payload[:function]}")
+              end
+
+              def publish_tracked_lesson(result:, payload:, receipt:, lesson:, source:, **)
+                state = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState
+                state.target_lock(target: receipt[:target]).synchronize do
+                  if superseded?(history: state.processed_outcomes, entry: receipt)
+                    result[:lesson_status] = :superseded
+                    log.warn('Outcome lesson retry superseded')
+                    next
+                  end
+
+                  tracked = lesson.except(:recorded_at, :confidence).merge(event_id: payload.fetch(:message_id))
+                  response = write_apollo_lesson(writer: Legion::Apollo::Local, lesson: tracked,
+                                                 source_agent: source, confidence: lesson[:confidence])
+                  result[:lesson_status] = lesson_status(response: response)
+                end
+              end
+
+              def lesson_status(response:)
+                return :unacknowledged unless response.is_a?(Hash) && response[:success] == true
+                return :deduplicated if response[:mode] == :deduplicated
+
+                response[:id].is_a?(Integer) && response[:id].positive? ? :stored : :unacknowledged
+              end
+
+              # TaskOutcomeObserver emits this projection only for a tracked
+              # execution. Broader standalone envelopes remain ordinary lessons.
+              def observer_receipt?(payload:, source:)
+                return false unless payload[:source_agent] == source
+                return false unless (payload.keys - Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::OBSERVER_FIELDS).empty?
+
+                id = payload[:message_id]
+                id.is_a?(String) && id.ascii_only? && id.match?(Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::RECEIPT_ID)
               end
 
               def private_outcome?(payload)
@@ -180,21 +287,25 @@ module Legion
                 result[:id]
               end
 
-              def write_apollo_lesson(writer:, lesson:, source_agent:)
+              def write_apollo_lesson(writer:, lesson:, source_agent:, confidence: nil, **)
+                channel = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::TECHNICAL_CHANNEL if lesson[:event_id]
                 writer.ingest(
                   content:                 json_dump(lesson),
                   tags:                    ['task_outcome', lesson[:domain]].compact,
                   source_agent:            source_agent,
+                  source_channel:          channel,
                   scope:                   :local,
                   access_scope:            'private',
                   content_type:            'task_outcome_lesson',
                   knowledge_domain:        'learning',
+                  confidence:              confidence,
                   identity_principal_id:   nil,
                   identity_canonical_name: nil,
                   identity_id:             nil
                 )
               rescue IOError, SystemCallError => e
                 handle_exception(e, level: :warn, operation: :outcome_apollo_ingest)
+                nil
               end
             end
           end

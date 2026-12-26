@@ -1,5 +1,69 @@
 # Changelog
 
+## [0.1.22] - 2026-12-26
+
+### Fixed
+- Require the keyword-compatible optional chat helper before spending a self-inquiry attempt.
+- Keep older-host turn dispositions standalone, preserve tracked receipt retries and identity across settings changes, serialize tracked publication ordering, and drain all retired cleanup callbacks.
+- Make wonder resolution keyword-only and validate observer delivery settings before mutation.
+
+### Changed
+- Describe both turn status shapes and use bracket reads for registered listener settings.
+
+## [0.1.21] - 2026-12-24
+
+### Changed
+- Read turn admission limits directly from the current Learning settings at submission, delivery and cancellation checks. Keep the original queue limits and deadline behavior.
+- Configure Curiosity capacity, report sizes, domain balancing, intensity weights and measured rewards in Learning settings. Existing defaults and positional calls remain available. Model answers still carry no measured gain.
+
+## [0.1.20] - 2026-12-24
+
+### Fixed
+- Give an opted-in turn operation a live check for cancellation, replacement or disabled admission before another model step or a delayed write. Existing callbacks keep their zero-argument call and Ingress still receives only the operation ID.
+
+## [0.1.19] - 2026-12-24
+
+### Fixed
+- Use the native chat helper for self-inquiry and accept only completed assistant text. Attribute hypotheses to the model, report private local Apollo writes separately, and propagate provider errors. Apply the hourly salience rate according to each timer’s scheduled duration.
+
+## [0.1.18] - 2026-12-24
+
+### Fixed
+- Read the Curiosity, Epistemic Curiosity, Habit and Hebbian decay intervals from Legion Settings. The first three keep their 300-second defaults and Hebbian still runs every 60 seconds.
+
+## [0.1.17] - 2026-12-23
+
+### Added
+- Keep the task observer’s receipt ID with technical lessons in local Apollo. The same delivery can be replayed after restart without replacing the original timestamp.
+- Read a bounded local history through `Legion::Extensions::Agentic::Learning::OutcomeListener::Client#technical_outcomes`. Only tracked task observations contribute. Mind Growth can use these records to check whether repeated failures have recovered.
+
+### Fixed
+- Let local technical reviews exclude specific runner and function pairs before the receipt limit. A separate `history_scan_limit` bounds the filtered lookup. Ordinary reads retain all operation types.
+- Report tracked stale work, expiry before execution and screened interpretations as `task.skipped`. Use `task.cancelled` on cancellation. Keep genuine failures visible and preserve standalone receipts.
+- Retry an unacknowledged local lesson on redelivery of the same tracked receipt. Keep one model update and ignore older failures after recovery.
+- Distinguish a prepared lesson from an acknowledged write. A missing provider, rejected write or unreadable history no longer looks like evidence of success.
+
+## [0.1.16] - 2026-12-22
+
+### Dependencies
+- Require `legion-logging` 1.5.6 or later so turn jobs can pass context fields to the native logger.
+
+### Added
+- Emit a native `log.unknown` marker immediately before each curiosity chat, with the input byte count, wonder ID and attempt number. Skipped calls stay silent.
+- Return `:interpreted` for successfully processed turns that retained no new partner evidence. Reserve `:learned` for turns that retained new evidence.
+- Run deferred turn interpretation through Learning's local `Turns.interpret` runner. The host supplies a worker principal and a private callback. Dispatch sends only a random operation ID through Ingress.
+- Limit queued and running turns with `turn_jobs.max_pending` and expire waiting work with `turn_jobs.queue_timeout`. Cancel waiting callbacks on reset and release unused reservations on rejection.
+- Report queue delay, run time, admission failures and learning decisions through native logging. Preserve host context and keep callback content out of lifecycle messages.
+- Request task tracking without chaining subtasks. Keep technical outcomes distinct from human learning.
+- Carry optional conversation and exchange identifiers across workers in native logging fields. Report fermentation and plasticity changes without copying user labels or content.
+- Log aggregate counts and rates for chrysalis, curiosity, habit and learning rate reports. Distinguish an empty inquiry from a repeated resolution.
+- Read `extensions.agentic.learning.curiosity.agenda_limit` when forming an agenda. The default remains five. A limit of zero returns an empty agenda and preserves every queued question.
+
+### Fixed
+- Reuse existing counts when logging curiosity updates. Agenda diagnostics report the number selected without scanning the stored questions, even when the limit is zero.
+- Report an unsupported substrate type as a failed creation instead of returning an empty success.
+- Load logging and Learning settings when requiring the standalone Curiosity client.
+
 ## [0.1.15] - 2026-12-19
 
 ### Dependencies

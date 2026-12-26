@@ -5,7 +5,7 @@ Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bu
 ## Overview
 
 **Gem**: `lex-agentic-learning`
-**Version**: 0.1.15
+**Version**: 0.1.21
 **Namespace**: `Legion::Extensions::Agentic::Learning`
 
 ## Sub-Modules
@@ -30,16 +30,19 @@ Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bu
 
 ## Actors
 
-The submodules supply six actor classes. Hosts that use them must wire
-the nested actors explicitly. LegionIO's root extension discovery only scans
-the direct children of `actors/`.
+The submodules supply six actor classes. LegionIO discovers the bundled actors
+at boot. This package leaves generated remote subscriptions and MCP tools disabled.
+
+Under `extensions.agentic.learning`, each of `curiosity`, `epistemic_curiosity`,
+`habit`, `hebbian` and `preference_learning` has its own `decay_interval`.
+The host reads a positive finite number of seconds when the timer starts.
 
 - `Learning::Curiosity::Actor::Decay` — every 300s, decays wonder salience
 - `Learning::EpistemicCuriosity::Actor::Decay` — every 300s, decays knowledge gaps
 - `Learning::Habit::Actor::Decay` — every 300s, prunes stale habits
 - `Legion::Extensions::Agentic::Learning::Hebbian::Actor::Decay` calls `update_hebbian` every 60 seconds.
 - `Legion::Extensions::Agentic::Learning::PreferenceLearning::Actor::Decay` decays scores every 300 seconds by default.
-- `Learning::OutcomeListener::Actor::OutcomeListener` handles terminal task notifications on a host-provided subscription and can write private lessons to local Apollo.
+- `Learning::OutcomeListener::Actor::OutcomeListener` selects the local task outcome runner. The host's task observer submits tracked completions and failures to Learning.
 
 ## Installation
 
@@ -47,11 +50,132 @@ the direct children of `actors/`.
 gem 'lex-agentic-learning'
 ```
 
-LegionIO registers the forecast as a local runner. For standalone use, require
+LegionIO registers forecast and turn interpretation as local runners. For standalone use, require
 the client or helper shown in each example. Its settings file registers
 `Legion::Extensions::Agentic::Learning.default_settings` with the native loader
 under `extensions.agentic.learning`. Partial overrides, explicit zeroes and
 disabled features survive registration and settings reloads.
+
+## Local turn interpretation
+
+After accepting a human turn, a host can submit interpretation and review to
+`Legion::Extensions::Agentic::Learning::TurnJobs`. The host supplies the worker
+principal and a private Proc with no required arguments. The Proc owns permission checks,
+model calls and the final update to the original turn. It must recheck current
+ownership and evidence before applying a delayed result.
+
+An operation that declares the optional keyword `current:` receives a local
+zero-argument predicate. Check `current.call` before starting another model
+step and again inside the transaction before writing a delayed result.
+It becomes false when the job ends, the queue resets, the runner registration
+changes or admission is disabled. This check complements the operation's
+owner and evidence checks. It cannot roll back a completed write. A callback
+with no named `current:` keyword still gets no arguments. The predicate is
+never part of the Ingress payload or result.
+
+```ruby
+require 'legion/extensions/agentic/learning/turn_jobs'
+
+jobs = Legion::Extensions::Agentic::Learning::TurnJobs
+receipt = jobs.submit(principal: worker, operation: interpret_turn, cleanup: release_unstarted,
+                      conversation_id: conversation_id, exchange_id: exchange_id)
+```
+
+`hosted?` reports whether Learning has a host registration. `available?` checks
+whether the local runner and dispatcher are ready and admission is enabled.
+Submission can still return `full` or `rejected`. A standalone client gets
+`unavailable` and never runs the callback inline.
+
+Dispatch queues work on the same node. Ingress checks the supplied worker's
+permission to execute `runners/agentic/learning/runners/turns/interpret`.
+The job carries only a random operation ID. Runner requests task tracking and
+reports the outcome with subtask checks disabled. When the host tracks
+the task, its outcome observer can record technical execution evidence. That
+evidence does not count as a human observation or a preference.
+
+The caller receives `queued` on admission. A completed callback returns
+`{ success: true, status: :learned }` when it retained new partner evidence
+or `{ success: true, status: :interpreted }` when it processed the turn
+without retaining new evidence. Both complete the task. The runner returns
+only `success` and `status`. Failures require `success: false` and a status of
+`stale`, `deferred`, `unavailable`, `failed` or `cancelled`.
+
+In a matching host task, stale work, queue expiry during admission and
+interpretations explicitly deferred as ineligible return `task.skipped`.
+Cancellation returns `task.cancelled`. Neither teaches a technical failure.
+Other deferred results can signal a storage problem and remain visible as
+failed attempts.
+Standalone calls keep their original symbolic statuses.
+The wire statuses require a host that canonicalizes runner outcomes
+(`Legion::Runner::Outcome`). Older hosts receive the standalone symbolic
+disposition instead of a status they could misclassify as completed.
+
+Under `extensions.agentic.learning.turn_jobs`, `max_pending` defaults to 16
+queued and running turns together. Zero disables admission. `queue_timeout`
+defaults to 30 seconds. Learning discards expired work on the next submission
+or delivery. The optional cleanup callback runs once if an operation never
+starts. The operation owns cleanup once it starts. Call `jobs.reset!` when
+retiring a host to cancel waiting work and invalidate its receipts. Callbacks
+stay in memory and do not survive process restart.
+
+### Learning logs
+
+The optional `conversation_id:` and `exchange_id:` keywords keep queue and worker
+logs correlated across threads. They enter native log fields only. The callback,
+IDs and human text stay out of task arguments. Native logging preserves the host's
+request context. Debug messages show admission depth, capacity, evidence counts
+and abstention decisions. Read-only reports include aggregate counts and rates.
+Info messages report job start, queue delay and successful
+completion, including elapsed milliseconds. Warnings identify refusals,
+expired turns, denied handoffs and failed results. Forecasts, strategy choices,
+curiosity updates, fermentation, plasticity and task outcomes report decisions without
+copying the callback, operation ID, question or evidence into the message.
+
+Immediately before a curiosity chat, Learning emits `action=gaia_llm_call`
+through `log.unknown`. Color-enabled output shows the marker in purple.
+It includes the prompt byte count, wonder ID and attempt number. Skipping a
+question or finding no chat service emits no marker.
+
+## Curiosity agendas
+
+`Curiosity::Client#form_agenda` reads `extensions.agentic.learning.curiosity.agenda_limit`
+on every call. Set it to a nonnegative integer to choose how many active questions
+to return in the usual domain-balanced order. The default is five. Zero returns an
+empty agenda. Changing the limit leaves the queue and resolved questions intact.
+
+The following settings live under `extensions.agentic.learning.curiosity`.
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `max_wonders` | 20 | Positive active queue capacity. Reducing it limits the agenda immediately and removes the lowest-scored excess on the next insertion. Resolved questions remain available. |
+| `report_limit` | 5 | Maximum questions in a default `top_wonders` report. Pass `limit:` to override it. |
+| `detection_limit` | 3 | Maximum questions reported by `detect_gaps`. Zero suppresses that list while preserving gap detection. |
+| `domain_balance_factor` | 0.7 | Ranking penalty for frequent domains, from zero to one. Zero ranks by score alone. |
+| `intensity_weights` | `{ fullness: 0.3, salience: 0.4, explorable: 0.3 }` | Nonnegative weights summing to one. |
+| `default_actual_gain` | 0.5 | Gain used when a manual resolution omits `actual_gain:`. |
+| `reward_multiplier` | 1.5 | Nonnegative factor applied to a manual resolution's gain. |
+
+`self_inquire` examines up to `curiosity.inquiry_limit` eligible questions
+per call (one by default). An explicit `max_wonders:` overrides that count.
+The optional native LLM helper submits each question as the GAIA service
+without tools, debate or provider pins. An offline host leaves attempts
+untouched. A partial turn, tool request, empty answer or wrong role leaves
+the question open. Provider exceptions reach the caller.
+The optional helper must accept the keyword chat contract (legion-llm 0.16.61
+or newer); older helpers are reported as unavailable before any attempt is
+spent.
+
+An accepted answer closes the local inquiry with `resolution_source: :llm`
+and no measured gain. The full answer stays with the question. The result
+shows the first `curiosity.insight_preview_chars` characters (121 by default).
+With `write_to_apollo` enabled, the host may also record the answer as a
+private local inference attributed to Learning and its question ID. The
+result reports `apollo` as `stored`, `deduplicated`, `disabled`, `unavailable`
+or `failed`. A rejected write reports failure while retaining the local answer.
+
+Curiosity salience decays by hours. Twelve default 300-second timer callbacks
+apply one hour of decay. A standalone `decay_wonders` still defaults to one
+hour and accepts `hours_elapsed:` for explicit durations.
 
 ## Choosing a strategy from human decisions
 
@@ -226,6 +350,8 @@ listener changes model scores or delivery history.
 | --- | --- | --- |
 | `enabled` | true | Set to false to skip deliveries before updating models, delivery history or Apollo. |
 | `history_limit` | 1000 | Retain 1 to 1,000 recent agent and message ID pairs. A lower limit takes effect on the next delivery. |
+| `history_scan_limit` | 4096 | Maximum recent scoped rows inspected by a filtered read. Use an integer at least as large as `history_limit`. |
+| `observer_source` | `system:task_observer` | Match the observer that issued the local task receipts. |
 | `default_difficulty` | 0.5 | Scaffold difficulty for tasks missing `complexity`. An explicit zero takes precedence. |
 | `success_confidence` | 0.7 | Lesson confidence for completed tasks. |
 | `failure_confidence` | 0.5 | Lesson confidence for failed tasks and task exceptions. |
@@ -241,6 +367,61 @@ preserves the technical outcome when the models have already been updated.
 If the listener cannot read its model settings, it returns
 `reason: :settings_unavailable` without processing the delivery. Programming
 errors propagate.
+
+### Read technical outcomes after a restart
+
+The host observer submits a receipt for a tracked task with a runner, function,
+terminal status, source and SHA-256 message ID. Learning keeps that ID on the
+local Apollo lesson. Apollo timestamps the first write and deduplicates matching
+content across restarts. Producers must preserve the ID on retries. An ordinary
+standalone lesson, an untracked timer or a generated narrative supplies no receipt.
+
+```ruby
+require 'legion/extensions/agentic/learning/outcome_listener/client'
+
+client = Legion::Extensions::Agentic::Learning::OutcomeListener::Client.new
+history = client.technical_outcomes
+history[:outcomes].each do |row|
+  puts row.values_at(:runner_class, :function, :success, :at).inspect
+end
+```
+
+This client-only read requires a started local Apollo store with its named
+Knowledge model. It reads the current SQLite database and configured observer,
+never another installation or the shared database. It selects up to
+`outcome_listener.history_limit` recent rows, removes replayed IDs and returns
+the rows in insertion order. Each includes `id`, `runner_class`, `function`,
+boolean `success` and `at` in UTC epoch seconds. `invocation_count` counts the
+retained receipts. An empty successful read means no evidence. A disabled policy,
+missing store, failed read or inconsistent history returns `success: false` and
+a reason. Mind Growth can use this history for a technical check. It supplies
+no human preference, consent or grade of usefulness.
+
+To keep a monitor's own receipts from displacing the work it measures,
+pass exact runner and function pairs to the local client.
+
+```ruby
+history = client.technical_outcomes(
+  exclude_operations: [['Legion::Extensions::Garden::Runners::Monitor', 'review']]
+)
+```
+
+The filtered read considers the newest `history_scan_limit` eligible rows
+from the configured observer. It excludes the requested operations before
+applying `history_limit`. A leading `::` on a runner name is optional.
+Older rows outside that scan stay outside the result, even if every recent
+receipt was excluded. The default read and stored receipts are unchanged.
+
+For eligible lessons, `process_outcome` reports `lesson_status` as `stored`,
+`deduplicated`, `unavailable` or `unacknowledged`. The existing model-update
+result and standalone positional call remain unchanged.
+
+When the local writer cannot acknowledge a tracked receipt, redelivery of the
+same receipt can retry just its write while it remains in the bounded listener
+history. The response still reports `skipped: true` for the duplicate model
+update and includes `lesson_status` for the retried publication. A newer
+opposite result for the same operation prevents a stale retry. Learning
+starts no background retry worker.
 
 ## Private initiative feedback
 

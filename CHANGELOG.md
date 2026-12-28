@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.23] - 2026-12-28
+
+### Added
+- Preserve bounded outcome codes and opaque task execution references in tracked local lessons and return them after restart.
+- Freeze the first delivery's diagnostic projection across publication retries; reject malformed metadata as tracked evidence without exposing arbitrary task data.
+
 ## [0.1.22] - 2026-12-26
 
 ### Fixed

@@ -123,12 +123,17 @@ module Legion
 
                 source = payload[:source_agent] || payload[:agent_id]
                 key = [source.to_s.dup.freeze, message_id.dup.freeze]
-                target = "#{source}##{payload[:runner_class]}##{payload[:function]}".freeze if observer_receipt?(payload: payload, source: observer)
+                observation = outcome_observation(payload: payload)
+                target = "#{source}##{payload[:runner_class]}##{payload[:function]}".freeze if observation && observer_receipt?(payload: payload,
+                                                                                                                                source:  observer)
                 return redelivery(history: history, entry: history.fetch(key), target: target, status: payload[:status].to_s) if history.key?(key)
 
                 result = update_models(payload, default_difficulty: default_difficulty)
                 entry = result.slice(:success, :domain, :outcome, :evidence)
-                entry[:target] = target if target
+                if target
+                  entry[:target] = target
+                  entry[:observation] = observation
+                end
                 history[key] = entry
                 history.shift if history.size > limit
                 [result, target && entry]
@@ -175,10 +180,7 @@ module Legion
                 return unless source.ascii_only? && source.match?(/\A[A-Za-z0-9][A-Za-z0-9_:.-]{0,127}\z/)
                 return if private_outcome?(payload)
 
-                lesson = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::LessonBuilder.build(
-                  runner_class: payload[:runner_class].to_s, function: payload[:function].to_s, domain: result[:domain],
-                  success: result[:outcome], source_agent: source, confidence: confidence
-                )
+                lesson = outcome_lesson(result: result, payload: payload, confidence: confidence, receipt: receipt, source: source)
 
                 result[:updates][:lesson] = lesson unless result[:skipped]
                 result[:lesson_status] = :unavailable
@@ -195,6 +197,15 @@ module Legion
                 return unless result[:lesson_status] == :unacknowledged
 
                 log.warn("Outcome lesson unacknowledged runner=#{payload[:runner_class]} function=#{payload[:function]}")
+              end
+
+              def outcome_lesson(result:, payload:, confidence:, receipt:, source:)
+                lesson = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::LessonBuilder.build(
+                  runner_class: payload[:runner_class].to_s, function: payload[:function].to_s, domain: result[:domain],
+                  success: result[:outcome], source_agent: source, confidence: confidence
+                )
+                lesson.merge!(receipt[:observation]) if receipt && receipt[:observation]
+                lesson
               end
 
               def publish_tracked_lesson(result:, payload:, receipt:, lesson:, source:, **)
@@ -228,6 +239,33 @@ module Legion
 
                 id = payload[:message_id]
                 id.is_a?(String) && id.ascii_only? && id.match?(Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::RECEIPT_ID)
+              end
+
+              # Keep only bounded identifiers, never result bodies or free text.
+              # The first delivery owns this frozen projection across retries.
+              def outcome_observation(payload:)
+                observation = {}
+                if payload.key?(:task_reference)
+                  reference = outcome_task_reference(reference: payload[:task_reference])
+                  return unless reference
+
+                  observation[:task_reference] = reference
+                end
+                if payload.key?(:outcome_code)
+                  code = payload[:outcome_code]
+                  return unless observation[:task_reference] && code.is_a?(String) && code.ascii_only? && code.match?(/\A[a-z][a-z0-9_]{0,63}\z/)
+
+                  observation[:outcome_code] = code.dup.freeze
+                end
+                observation.freeze
+              end
+
+              def outcome_task_reference(reference:)
+                return unless reference in { task_id: Integer => id, attempt_id: String => attempt, scope_sha256: String => scope, **nil }
+                return unless id.between?(1, 9_223_372_036_854_775_807) && attempt.ascii_only? && attempt.match?(/\A[A-Za-z0-9_.:-]{0,128}\z/)
+                return unless scope.ascii_only? && scope.match?(/\A[0-9a-f]{64}\z/)
+
+                { task_id: id, attempt_id: attempt.dup.freeze, scope_sha256: scope.dup.freeze }.freeze
               end
 
               def private_outcome?(payload)

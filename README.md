@@ -397,6 +397,15 @@ missing store, failed read or inconsistent history returns `success: false` and
 a reason. Mind Growth can use this history for a technical check. It supplies
 no human preference, consent or grade of usefulness.
 
+Core 1.9.82 can also supply `outcome_code` and
+`task_reference: { task_id:, attempt_id:, scope_sha256: }`. The code is a bounded
+identifier declared by the executing function; the scope is an opaque
+database/tenant namespace, not a credential or an approval. Learning preserves
+these optional fields in the tracked lesson and reader result. A pending retry
+uses the first delivery's frozen values, not substituted caller metadata.
+Malformed diagnostic envelopes cannot become tracked evidence. Older receipts
+remain readable without manufactured references.
+
 To keep a monitor's own receipts from displacing the work it measures,
 pass exact runner and function pairs to the local client.
 

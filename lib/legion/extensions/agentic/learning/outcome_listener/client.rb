@@ -125,7 +125,10 @@ module Legion
               runner, function = record[:situation].split('#', 2)
               return unless valid_task_context?({ runner_class: runner, function: function })
 
-              { id: id, runner_class: runner, function: function, success: record[:outcome] == 'success', at: at }
+              observation = outcome_observation(payload: record)
+              return unless observation
+
+              { id: id, runner_class: runner, function: function, success: record[:outcome] == 'success', at: at }.merge(observation)
             end
 
             def unavailable_outcomes(reason:)

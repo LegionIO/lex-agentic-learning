@@ -80,6 +80,52 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
     expect(Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::OutcomeListener).not_to respond_to(:technical_outcomes)
   end
 
+  it 'reads the same bounded diagnostic and task reference after the listener restarts' do
+    reference = { task_id: 42, attempt_id: +'attempt-1', scope_sha256: 'a' * 64 }
+    payload = receipt.merge(task_reference: reference, outcome_code: 'validation_failed')
+    expect(client.process_outcome(**payload)).to include(success: true, lesson_status: :stored)
+    reference[:attempt_id].replace('reused')
+    described_class.reset!
+    report = client.technical_outcomes
+    expect(report[:outcomes]).to contain_exactly(
+      id: receipt[:message_id], runner_class: runner, function: 'grow', success: false, at: timestamp.to_i,
+      outcome_code: 'validation_failed', task_reference: { task_id: 42, attempt_id: 'attempt-1', scope_sha256: 'a' * 64 }
+    )
+  end
+
+  it 'preserves the first diagnostic when an unacknowledged delivery is reused before publication' do
+    writes = []
+    allow(Legion::Apollo::Local).to receive(:ingest) do |**fields|
+      writes << Legion::JSON.load(fields.fetch(:content))
+      writes.one? ? nil : { success: true, id: 42 }
+    end
+    reference = { task_id: 42, attempt_id: +'attempt-1', scope_sha256: 'a' * 64 }
+    payload = receipt.merge(task_reference: reference, outcome_code: 'validation_failed')
+    expect(client.process_outcome(**payload)).to include(lesson_status: :unacknowledged)
+    reference[:attempt_id].replace('changed')
+    expect(client.process_outcome(**payload, outcome_code: 'generation_failed')).to include(skipped: true, lesson_status: :stored)
+    expect(writes.last).to eq(writes.first)
+    expect(writes.last).to include(outcome_code:   'validation_failed',
+                                   task_reference: { task_id: 42, attempt_id: 'attempt-1', scope_sha256: 'a' * 64 })
+    expect(described_class.meta_client.meta_learning_stats[:episode_count]).to eq(1)
+  end
+
+  it 'never promotes malformed diagnostic envelopes to tracked technical evidence' do
+    reference = { task_id: 42, attempt_id: 'attempt-1', scope_sha256: 'a' * 64 }
+    invalid = [
+      { task_reference: reference.merge(token: 'private diagnostic body') },
+      { task_reference: reference.merge(task_id: -1) },
+      { task_reference: reference.merge(scope_sha256: 'private diagnostic body') },
+      { task_reference: reference, outcome_code: 'private diagnostic body' },
+      { outcome_code: 'validation_failed' }
+    ]
+    invalid.each_with_index do |fields, index|
+      client.process_outcome(**receipt, **fields, message_id: Digest::SHA256.hexdigest("invalid-observation-#{index}"))
+    end
+    expect(client.technical_outcomes).to include(success: true, invocation_count: 0, outcomes: [])
+    expect(database[:local_knowledge].select_map(:content).join).not_to include('private diagnostic body')
+  end
+
   it 'deduplicates replays across restarts and keeps the first write timestamp' do
     client.process_outcome(**receipt)
     described_class.reset!

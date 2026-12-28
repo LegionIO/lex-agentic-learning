@@ -13,7 +13,7 @@ module Legion
               TERMINAL_STATUSES = [COMPLETED_STATUS, FAILED_STATUS, EXCEPTION_STATUS].freeze
               TECHNICAL_CHANNEL = 'task_outcome'
               RECEIPT_ID = /\A[0-9a-f]{64}\z/
-              OBSERVER_FIELDS = %i[runner_class function status source_agent message_id].freeze
+              OBSERVER_FIELDS = %i[runner_class function status source_agent message_id outcome_code task_reference].freeze
             end
           end
         end

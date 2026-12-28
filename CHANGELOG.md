@@ -6,6 +6,9 @@
 - Preserve bounded outcome codes and opaque task execution references in tracked local lessons and return them after restart.
 - Freeze the first delivery's diagnostic projection across publication retries; reject malformed metadata as tracked evidence without exposing arbitrary task data.
 
+### Fixed
+- Build SQLite from source on Ruby 4.1 previews to avoid the precompiled extension's `ruby_abi_version` load failure in CI.
+
 ## [0.1.22] - 2026-12-26
 
 ### Fixed

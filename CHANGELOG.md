@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.24] - 2026-12-30
+
+### Fixed
+- Preserve each selected wonder's stored domain and copied source trace references in `detect_gaps`, retaining its original identity, question and score.
+
 ## [0.1.23] - 2026-12-28
 
 ### Added

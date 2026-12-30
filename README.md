@@ -5,7 +5,7 @@ Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bu
 ## Overview
 
 **Gem**: `lex-agentic-learning`
-**Version**: 0.1.21
+**Version**: 0.1.24
 **Namespace**: `Legion::Extensions::Agentic::Learning`
 
 ## Sub-Modules
@@ -142,6 +142,11 @@ question or finding no chat service emits no marker.
 on every call. Set it to a nonnegative integer to choose how many active questions
 to return in the usual domain-balanced order. The default is five. Zero returns an
 empty agenda. Changing the limit leaves the queue and resolved questions intact.
+
+`detect_gaps[:top_wonders]` retains each selected question's original `wonder_id`,
+`question` and `score`, plus its stored symbol `domain` and a copied `source_trace_ids`
+array in the original order. An unsupported question has an empty reference array.
+These local references do not resolve trace content or persist the in-memory queue.
 
 The following settings live under `extensions.agentic.learning.curiosity`.
 

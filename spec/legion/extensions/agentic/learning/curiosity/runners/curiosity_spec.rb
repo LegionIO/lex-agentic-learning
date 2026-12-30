@@ -69,6 +69,22 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curios
   end
 
   describe '#detect_gaps' do
+    it 'preserves independent support for equal questions without lending it to unsupported wonders' do
+      first = client.generate_wonder(question: 'Could it reset itself?', domain: :mechanisms, salience: 0.9,
+                                     source_trace_ids: %w[trace-17 trace-4])
+      second = client.generate_wonder(question: first[:question], domain: :mechanisms, salience: 0.7, source_trace_ids: ['trace-9'])
+      unsupported = client.generate_wonder(question: 'What else could change?', domain: :mechanisms)
+      result = client.detect_gaps
+      expect(result).to include(gaps_detected: 0, wonders_created: 0, active_count: 3)
+      expect(result[:top_wonders]).to eq([
+                                           first.slice(:wonder_id, :question, :domain, :source_trace_ids).merge(score: 0.74),
+                                           second.slice(:wonder_id, :question, :domain, :source_trace_ids).merge(score: 0.62),
+                                           unsupported.slice(:wonder_id, :question, :domain, :source_trace_ids).merge(score: 0.5)
+                                         ])
+      result[:top_wonders].first[:source_trace_ids] << 'unrelated-trace'
+      expect(client.wonder_store.get(first[:wonder_id])[:source_trace_ids]).to eq(%w[trace-17 trace-4])
+    end
+
     it 'reuses the active count from the report for diagnostics' do
       allow(client).to receive(:compute_intensity).and_return(0.0)
       expect(client.wonder_store).to receive(:active_count).once.and_call_original

@@ -270,7 +270,8 @@ module Legion
                 { gaps_detected: gaps.size, wonders_created: created.size, curiosity_intensity: intensity,
                   top_wonders: top.map do |w|
                     { wonder_id: w[:wonder_id], question: w[:question],
-                                  score: Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.score(w).round(3) }
+                                  score: Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Wonder.score(w).round(3),
+                                  domain: w[:domain], source_trace_ids: w[:source_trace_ids].dup }
                   end,
                   active_count: active_count }
               end

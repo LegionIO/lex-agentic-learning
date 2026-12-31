@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.26] - 2026-12-31
+
+### Fixed
+- Preserve bounded upstream publication stage/reason and failed receipt checks in the existing unacknowledged-lesson warning, without changing outcomes, acknowledgment, storage or retry behavior.
+
 ## [0.1.25] - 2026-12-31
 
 ### Fixed

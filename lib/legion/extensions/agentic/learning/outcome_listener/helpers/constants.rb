@@ -14,6 +14,9 @@ module Legion
               TECHNICAL_CHANNEL = 'task_outcome'
               RECEIPT_ID = /\A[0-9a-f]{64}\z/
               OBSERVER_FIELDS = %i[runner_class function status source_agent message_id outcome_code task_reference].freeze
+              PUBLICATION_REASONS = %i[not_started protected_history source_changed storage_error publication_history_unavailable
+                                       publication_storage_error publication_predecessor_mismatch publication_predecessor_unavailable
+                                       conflicting_publication].freeze
             end
           end
         end

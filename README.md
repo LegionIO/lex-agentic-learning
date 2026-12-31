@@ -5,7 +5,7 @@ Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bu
 ## Overview
 
 **Gem**: `lex-agentic-learning`
-**Version**: 0.1.25
+**Version**: 0.1.26
 **Namespace**: `Legion::Extensions::Agentic::Learning`
 
 ## Sub-Modules
@@ -443,6 +443,12 @@ write keeps that predecessor and cannot silently rebase onto newer history.
 Learning holds no model or target lock across an Apollo call and starts no
 background retry worker. Its in-memory models remain process-local; a durable
 lesson receipt does not restore their previous state after restart.
+
+An unacknowledged lesson's existing warning includes the publication stage,
+the upstream typed reason when supplied, and the receipt check that failed.
+Diagnostics contain no lesson content or source references and are not retained
+in listener history. A later retry of a failed preparation reports that earlier
+preparation without repeating its query or inventing the unavailable reason.
 
 ## Private initiative feedback
 

@@ -38,6 +38,52 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
     database.disconnect
   end
 
+  describe 'publication warning diagnostics' do
+    let(:native_log) { instance_spy(Legion::Logging::TaggedLogger) }
+
+    before do
+      allow(client).to receive(:log).and_return(native_log)
+      allow(Legion::Apollo::Local).to receive(:ingest).and_call_original
+    end
+
+    [
+      [:prepare, { success: false, complete: false, results: [], error: :publication_history_unavailable },
+       { publication_stage: :prepare, publication_reason: :publication_history_unavailable, publication_complete: false }],
+      [:prepare, { success: true, complete: false, results: [] },
+       { publication_stage: :prepare, publication_check: :complete_history, publication_complete: false }],
+      [:prepare, { success: true, complete: true, results: [], publication_head: nil,
+                   publication_receipt: { event_id: 'different', predecessor_event_id: nil } },
+       { publication_stage: :receipt_validation, publication_check: :event_task_content }],
+      [:write, { success: false, error: :publication_predecessor_mismatch, publication_status: :unresolved },
+       { publication_stage: :write, publication_reason: :publication_predecessor_mismatch, publication_status: :unresolved }],
+      [:write, { success: true, id: 7, error: 'sensitive owner response' },
+       { publication_stage: :write, publication_check: :acknowledgment }]
+    ].each_with_index do |(stage, response, expected), index|
+      it "reports only supplied typed owner metadata and the failed check for case #{index}" do
+        operation = stage == :prepare ? :query_by_tags : :ingest
+        allow(Legion::Apollo::Local).to receive(operation).and_return(response)
+        result = client.process_outcome(**receipt)
+        expect(result).to include(success: true, lesson_status: :unacknowledged)
+        expect(native_log).to have_received(:warn).once do |message, fields|
+          expect(message).to start_with('Outcome lesson unacknowledged')
+          expect(fields).to include(expected)
+          expect(fields.values).not_to include('sensitive owner response')
+          expect(fields).not_to have_key(:publication_reason) unless response[:error].is_a?(Symbol)
+        end
+        expect(result).not_to have_key(:diagnostics)
+        expect(described_class.processed_outcomes.values.first).not_to include(:diagnostics, :publication_reason, :publication_stage)
+        expect(Legion::Apollo::Local).not_to have_received(:ingest) if stage == :prepare
+      end
+    end
+
+    it 'leaves a successful acknowledgment quiet and preserves programming errors' do
+      expect(client.process_outcome(**receipt)).to include(success: true, lesson_status: :stored)
+      expect(native_log).not_to have_received(:warn)
+      allow(Legion::Apollo::Local).to receive(:query_by_tags).and_raise(NoMethodError)
+      expect { client.process_outcome(**receipt, message_id: Digest::SHA256.hexdigest('programming-error')) }.to raise_error(NoMethodError)
+    end
+  end
+
   def corrupt_legacy_history
     original = knowledge.first.except(:id)
     record = Legion::JSON.load(original[:content]).merge(outcome: 'success')

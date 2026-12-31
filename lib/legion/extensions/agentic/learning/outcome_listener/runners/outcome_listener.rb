@@ -191,15 +191,16 @@ module Legion
                 # reference-only install has the namespace but cannot ingest.
                 return unless defined?(Legion::Apollo::Local) && Legion::Apollo::Local.respond_to?(:ingest)
 
+                diagnostics = {}
                 if receipt
-                  publish_tracked_lesson(result: result, payload: payload, receipt: receipt, lesson: lesson, source: source)
+                  publish_tracked_lesson(result: result, payload: payload, receipt: receipt, lesson: lesson, source: source, diagnostics: diagnostics)
                 else
-                  response = write_apollo_lesson(writer: Legion::Apollo::Local, lesson: lesson, source_agent: source)
+                  response = write_apollo_lesson(writer: Legion::Apollo::Local, lesson: lesson, source_agent: source, diagnostics: diagnostics)
                   result[:lesson_status] = lesson_status(response: response)
                 end
                 return unless result[:lesson_status] == :unacknowledged
 
-                log.warn("Outcome lesson unacknowledged runner=#{payload[:runner_class]} function=#{payload[:function]}")
+                log.warn("Outcome lesson unacknowledged runner=#{payload[:runner_class]} function=#{payload[:function]}", **diagnostics)
               end
 
               def outcome_lesson(result:, payload:, confidence:, receipt:, source:)
@@ -211,7 +212,7 @@ module Legion
                 lesson
               end
 
-              def publish_tracked_lesson(result:, payload:, receipt:, lesson:, source:, **)
+              def publish_tracked_lesson(result:, payload:, receipt:, lesson:, source:, diagnostics: {}, **)
                 return unless receipt[:observation][:task_reference] && local_history_available?
 
                 state = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState
@@ -223,12 +224,13 @@ module Legion
                 end
 
                 tracked = lesson.except(:recorded_at, :confidence).merge(event_id: payload.fetch(:message_id))
-                receipt[:publication] = prepare_publication(lesson: tracked, source: source) unless receipt.key?(:publication)
+                diagnostics.replace(publication_stage: :prepare, publication_check: :previous_preparation)
+                receipt[:publication] = prepare_publication(lesson: tracked, source: source, diagnostics: diagnostics) unless receipt.key?(:publication)
                 result[:lesson_status] = :unacknowledged
                 return unless receipt[:publication]
 
                 response = write_apollo_lesson(writer: Legion::Apollo::Local, lesson: tracked, source_agent: source,
-                                               confidence: lesson[:confidence], publication: receipt[:publication])
+                                               confidence: lesson[:confidence], publication: receipt[:publication], diagnostics: diagnostics)
                 result[:lesson_status] = lesson_status(response: response, tracked: true)
               end
 
@@ -245,40 +247,59 @@ module Legion
                 response.is_a?(Hash) && response[:success] == true && response[:complete] == true && response[:results].is_a?(Array)
               end
 
-              def prepare_publication(lesson:, source:, **)
+              def prepare_publication(lesson:, source:, diagnostics: {}, **)
                 reference = lesson.fetch(:task_reference)
                 runner, function = lesson.fetch(:situation).split('#', 2)
+                diagnostics.replace(publication_stage: :prepare)
                 response = Legion::Apollo::Local.query_by_tags(
                   tags: [], limit: 1, source_agent: source, source_channel: 'task_outcome', order: :id_desc,
                   scope: { access_scope: 'private', latest: true, inferences: false, owner: :none },
                   publication_target: { runner_class: runner, function: function, scope_sha256: reference[:scope_sha256], event_id: lesson[:event_id] }
                 )
+                publication_diagnostics(response: response, stage: :prepare, diagnostics: diagnostics)
+                diagnostics[:publication_check] = :complete_history
                 return false unless complete_history?(response: response) && response.key?(:publication_head) && response.key?(:publication_receipt)
 
-                build_publication(lesson: lesson, existing: response[:publication_receipt], head: response[:publication_head])
+                build_publication(lesson: lesson, existing: response[:publication_receipt], head: response[:publication_head], diagnostics: diagnostics)
               rescue IOError, SystemCallError => e
                 handle_exception(e, level: :warn, operation: :prepare_outcome_publication)
                 false
               end
 
-              def build_publication(lesson:, existing:, head:, **)
+              def build_publication(lesson:, existing:, head:, diagnostics: {}, **)
                 reference = lesson.fetch(:task_reference)
+                diagnostics.replace(publication_stage: :receipt_validation)
                 if existing
+                  diagnostics[:publication_check] = :event_task_content
                   return false unless existing.is_a?(Hash) && existing.key?(:predecessor_event_id) &&
                                       existing[:event_id] == lesson[:event_id] && existing[:task_reference] == reference &&
                                       existing[:content_digest] == Digest::SHA256.hexdigest(json_dump(lesson))
 
                   predecessor = existing[:predecessor_event_id]
                 else
+                  diagnostics[:publication_check] = :head_shape
                   return false unless head.nil? || head.is_a?(Hash)
+
+                  diagnostics[:publication_check] = :head_identity
                   return false if head && !head[:event_id].is_a?(String)
 
                   predecessor = head&.[](:event_id)
                 end
                 format = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::RECEIPT_ID
+                diagnostics[:publication_check] = :predecessor_identity
                 return false unless predecessor.nil? || (predecessor.is_a?(String) && predecessor.match?(format))
 
                 { event_id: lesson[:event_id], task_reference: reference, predecessor_event_id: predecessor }.freeze
+              end
+
+              def publication_diagnostics(response:, stage:, diagnostics:, **)
+                diagnostics.replace(publication_stage: stage)
+                return unless response.is_a?(Hash)
+
+                reasons = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::PUBLICATION_REASONS
+                diagnostics[:publication_reason] = response[:error] if reasons.include?(response[:error])
+                diagnostics[:publication_complete] = response[:complete] if [true, false].include?(response[:complete])
+                diagnostics[:publication_status] = response[:publication_status] if %i[accepted superseded unresolved].include?(response[:publication_status])
               end
 
               def lesson_status(response:, tracked: false)
@@ -388,9 +409,10 @@ module Legion
                 result[:id]
               end
 
-              def write_apollo_lesson(writer:, lesson:, source_agent:, confidence: nil, publication: nil, **)
+              def write_apollo_lesson(writer:, lesson:, source_agent:, confidence: nil, publication: nil, diagnostics: {}, **)
                 channel = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::TECHNICAL_CHANNEL if lesson[:event_id]
-                writer.ingest(
+                diagnostics.replace(publication_stage: :write)
+                response = writer.ingest(
                   content:                 json_dump(lesson),
                   tags:                    ['task_outcome', lesson[:domain]].compact,
                   source_agent:            source_agent,
@@ -405,6 +427,9 @@ module Legion
                   identity_canonical_name: nil,
                   identity_id:             nil
                 )
+                publication_diagnostics(response: response, stage: :write, diagnostics: diagnostics)
+                diagnostics[:publication_check] = :acknowledgment
+                response
               rescue IOError, SystemCallError => e
                 handle_exception(e, level: :warn, operation: :outcome_apollo_ingest)
                 nil

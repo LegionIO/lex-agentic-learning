@@ -17,6 +17,19 @@ RSpec.describe Legion::Extensions::Agentic::Learning::Runners::Forecast do
   end
 
   describe '#forecast_follow_up' do
+    it 'logs an independent support count and a decision without conversation or evidence IDs' do
+      messages = []
+      %i[debug info warn].each do |level|
+        allow(runner.log).to receive(level) { |message| messages << [level, message] }
+      end
+      expect(predict(history: repeated)).to include(status: :predicted)
+      expect(predict(history: [], domain: 'private input')).to include(reason: :invalid_task)
+      expect(messages.map(&:first)).to eq(%i[debug info warn])
+      expect(messages.first.last).to include('independent=3')
+      expect(messages[1].last).to include('support=3', 'duration_ms=')
+      expect(messages.inspect).not_to include('private input', 'event:1', 'thread-1')
+    end
+
     it 'declares one local operation without exposing validation helpers or routes' do
       expect(described_class.public_instance_methods(false)).to eq([:forecast_follow_up])
       expect(described_class.methods(false)).to be_empty

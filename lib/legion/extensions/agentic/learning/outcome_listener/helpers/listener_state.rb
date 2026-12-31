@@ -25,9 +25,16 @@ module Legion
                     @processed_outcomes = {}
                   end
                 end
+
+                # Retain per-target locks across model resets so an in-flight
+                # publication remains serialized with the next delivery.
+                def target_lock(target:, **)
+                  outcome_mutex.synchronize { @target_locks[target] ||= Mutex.new }
+                end
               end
 
               @outcome_mutex = Mutex.new
+              @target_locks = {} # rubocop:disable ThreadSafety/MutableClassInstanceVariable
               reset!
             end
           end

@@ -3,6 +3,7 @@
 require 'legion/extensions/agentic/learning/settings'
 require 'legion/extensions/agentic/learning/preference_learning/helpers/option'
 require 'legion/extensions/agentic/learning/preference_learning/helpers/scoring'
+require 'legion/logging'
 
 module Legion
   module Extensions
@@ -11,6 +12,8 @@ module Legion
         module PreferenceLearning
           module Helpers
             class PreferenceEngine
+              include Legion::Logging::Helper
+
               def initialize(**)
                 @options      = {} # id => Option
                 @comparisons  = 0
@@ -51,15 +54,23 @@ module Legion
               # A single delivered action can receive feedback without its
               # alternatives having been shown or compared.
               def record_feedback(option_id:, outcome:, **)
+                started = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
                 option = @options[option_id]
-                return { error: 'option not found' } unless option
+                unless option
+                  log.warn('Preference feedback declined reason=unknown_option')
+                  return { error: 'option not found' }
+                end
 
                 case outcome
                 when :accepted then option.win!
                 when :rejected then option.lose!
-                else return { error: 'invalid feedback' }
+                else
+                  log.warn('Preference feedback declined reason=invalid_feedback')
+                  return { error: 'invalid feedback' }
                 end
 
+                duration = ((::Process.clock_gettime(::Process::CLOCK_MONOTONIC) - started) * 1000).round(2)
+                log.info("Preference feedback outcome=#{outcome} score=#{option.preference_score.round(3)} duration_ms=#{duration}")
                 { option_id: option_id, score: option.preference_score }
               end
 

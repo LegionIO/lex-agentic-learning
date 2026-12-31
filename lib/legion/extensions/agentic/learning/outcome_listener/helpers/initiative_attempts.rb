@@ -3,6 +3,7 @@
 require 'digest/sha2'
 require 'legion/json'
 require 'legion/json/helper'
+require 'legion/logging'
 require 'legion/extensions/agentic/learning/settings'
 
 module Legion
@@ -13,6 +14,7 @@ module Legion
           module Helpers
             module InitiativeAttempts
               extend Legion::JSON::Helper
+              extend Legion::Logging::Helper
 
               DIGEST = /\A[0-9a-f]{64}\z/
               LABEL = /\A[a-z][a-z0-9_.-]{0,63}\z/
@@ -23,6 +25,7 @@ module Legion
               # Project authenticated, ordered receipts without retaining an owner or
               # publishing a lesson. Each replay has its own scope and delivery history.
               def self.replay(scope:, history:, agent_id:, identity:, generation:, **)
+                started = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
                 initiative = Legion::Extensions::Agentic::Learning.settings[:initiative_attempts]
                 raise ArgumentError, 'initiative_attempts must be a hash' unless initiative.is_a?(Hash)
 
@@ -30,13 +33,26 @@ module Legion
                 raise ArgumentError, 'initiative_attempts.report_limit must be a positive integer' unless limit.is_a?(Integer) && limit.positive?
                 raise ArgumentError, 'initiative_attempts.input_limit must be a positive integer' unless input_limit.is_a?(Integer) && input_limit.positive?
 
-                return [] unless history.is_a?(Array) && history.size <= [input_limit, limit].max
+                unless history.is_a?(Array) && history.size <= [input_limit, limit].max
+                  log.warn('Initiative replay declined reason=invalid_history')
+                  return []
+                end
 
                 owner = { agent_id: agent_id, identity: identity, generation: generation }
-                return [] unless valid_scope?(scope: scope, owner: owner)
+                unless valid_scope?(scope: scope, owner: owner)
+                  log.warn('Initiative replay declined reason=invalid_scope')
+                  return []
+                end
 
+                log.debug("Initiative replay receipts=#{history.size} report_limit=#{limit}")
                 attempts = link_receipts(history: history, owner: owner, scope: scope)
-                limit_reports(attempts: attempts, limit: limit)
+                rows = limit_reports(attempts: attempts, limit: limit)
+                unless rows.empty?
+                  duration = ((::Process.clock_gettime(::Process::CLOCK_MONOTONIC) - started) * 1000).round(2)
+                  log.info("Initiative replay attempts=#{rows.size} checks=#{rows.count { |row| row[:check] }} " \
+                           "judgments=#{rows.count { |row| row[:benefit] }} duration_ms=#{duration}")
+                end
+                rows
               end
 
               def self.link_receipts(history:, owner:, scope:, **)

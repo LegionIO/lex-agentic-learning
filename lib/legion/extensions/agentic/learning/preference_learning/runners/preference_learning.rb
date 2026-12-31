@@ -19,7 +19,7 @@ module Legion
                 if result[:error]
                   log.warn "[preference_learning] register failed: #{result[:error]}"
                 else
-                  log.debug "[preference_learning] registered option id=#{result[:id]} label=#{label} domain=#{domain}"
+                  log.debug('Preference option registered')
                 end
                 result
               end
@@ -29,7 +29,7 @@ module Legion
                 if result[:error]
                   log.warn "[preference_learning] comparison failed: #{result[:error]}"
                 else
-                  log.info "[preference_learning] comparison: winner=#{winner_id} loser=#{loser_id} total=#{result[:comparisons]}"
+                  log.info("Preference comparison recorded total=#{result[:comparisons]}")
                 end
                 result
               end
@@ -39,14 +39,14 @@ module Legion
                 if result[:error]
                   log.warn "[preference_learning] predict failed: #{result[:error]}"
                 else
-                  log.debug "[preference_learning] predict: preferred=#{result[:preferred_label]} confidence=#{result[:confidence].round(2)}"
+                  log.debug("Preference predicted confidence=#{result[:confidence].round(2)}")
                 end
                 result
               end
 
               def top_preferences_report(domain: nil, limit: Legion::Extensions::Agentic::Learning.settings[:preference_learning][:report_limit], **)
                 options = preference_engine.top_preferences(domain: domain, limit: limit)
-                log.debug "[preference_learning] top #{limit} preferences domain=#{domain.inspect} count=#{options.size}"
+                log.debug("Preference report limit=#{limit} filtered=#{!domain.nil?} count=#{options.size}")
                 { domain: domain, limit: limit, options: options }
               end
 

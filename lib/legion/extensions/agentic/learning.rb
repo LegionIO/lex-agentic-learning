@@ -2,6 +2,7 @@
 
 require 'legion/extensions/agentic/learning/version'
 require 'legion/extensions/agentic/learning/settings'
+require 'legion/extensions/agentic/learning/turn_jobs'
 require 'legion/extensions/agentic/learning/plasticity'
 require 'legion/extensions/agentic/learning/scaffolding'
 require 'legion/extensions/agentic/learning/fermentation'

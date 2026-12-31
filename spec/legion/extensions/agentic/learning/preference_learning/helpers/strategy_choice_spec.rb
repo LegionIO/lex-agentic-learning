@@ -22,6 +22,18 @@ RSpec.describe Legion::Extensions::Agentic::Learning::PreferenceLearning::Helper
   end
 
   describe '.choose' do
+    it 'reports support without retaining offered labels, owner or judgment IDs in the log' do
+      messages = []
+      allow(described_class.log).to receive(:debug) { |message| messages << message }
+      allow(described_class.log).to receive(:info) { |message| messages << message }
+      owner = { agent_id: 'local-agent', identity: 'local-reader' }
+      votes = [rated(id: 'private-first', **owner), rated(id: 'private-second', **owner)]
+      expect(choose(events: votes, **owner)).to include(status: :chosen)
+      expect(messages.first).to include('eligible=2')
+      expect(messages.last).to include('confidence=', 'duration_ms=')
+      expect(messages.inspect).not_to include('rollback', 'local-agent', 'local-reader', 'private-first')
+    end
+
     it 'exposes a stateless helper and reads learning settings only once for an entire replay' do
       expect(described_class).to be_an_instance_of(Module)
       expect(described_class).to respond_to(:choose, :active_events, :preference, :replay, :decision)

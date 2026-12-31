@@ -60,7 +60,9 @@ module Legion
               end
 
               def habit_stats(**)
-                habit_store.stats
+                stats = habit_store.stats
+                log.debug("Habit stats total=#{stats[:total]} average_strength=#{stats[:avg_strength].round(3)}")
+                stats
               end
 
               def habit_repertoire(maturity: nil, limit: 20, **)

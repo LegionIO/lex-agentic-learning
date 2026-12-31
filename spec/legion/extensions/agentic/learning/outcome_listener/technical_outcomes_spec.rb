@@ -2,6 +2,7 @@
 
 require 'spec_helper'
 require 'digest/sha2'
+require 'stringio'
 require 'legion/apollo/version'
 require 'legion/apollo/local'
 require 'legion/data/local'
@@ -39,10 +40,18 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
   end
 
   describe 'publication warning diagnostics' do
-    let(:native_log) { instance_spy(Legion::Logging::TaggedLogger) }
+    let(:output) { StringIO.new }
+
+    around do |example|
+      previous = Legion::Logging.current_settings
+      Legion::Logging.setup(level: 'debug', format: :text, async: false, color: false, log_file: File::NULL, log_stdout: false)
+      Legion::Logging.log.reopen(output)
+      example.run
+    ensure
+      Legion::Logging.setup(**previous)
+    end
 
     before do
-      allow(client).to receive(:log).and_return(native_log)
       allow(Legion::Apollo::Local).to receive(:ingest).and_call_original
     end
 
@@ -59,17 +68,17 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
       [:write, { success: true, id: 7, error: 'sensitive owner response' },
        { publication_stage: :write, publication_check: :acknowledgment }]
     ].each_with_index do |(stage, response, expected), index|
-      it "reports only supplied typed owner metadata and the failed check for case #{index}" do
+      it "renders ordinary fields and only bounded supplied diagnostics through native output for case #{index}" do
         operation = stage == :prepare ? :query_by_tags : :ingest
         allow(Legion::Apollo::Local).to receive(operation).and_return(response)
         result = client.process_outcome(**receipt)
         expect(result).to include(success: true, lesson_status: :unacknowledged)
-        expect(native_log).to have_received(:warn).once do |message, fields|
-          expect(message).to start_with('Outcome lesson unacknowledged')
-          expect(fields).to include(expected)
-          expect(fields.values).not_to include('sensitive owner response')
-          expect(fields).not_to have_key(:publication_reason) unless response[:error].is_a?(Symbol)
-        end
+        warnings = output.string.lines.select { |line| line.include?('Outcome lesson unacknowledged') }
+        expect(warnings.size).to eq(1)
+        expect(warnings.first).to include("runner=#{runner}", 'function=grow')
+        expected.slice(:publication_stage, :publication_reason).each { |key, value| expect(warnings.first).to include("#{key}=#{value}") }
+        expect(warnings.first).not_to include('sensitive owner response', 'scope_sha256=', 'event_id=', 'content=')
+        expect(warnings.first).not_to include('publication_reason=') unless response[:error].is_a?(Symbol)
         expect(result).not_to have_key(:diagnostics)
         expect(described_class.processed_outcomes.values.first).not_to include(:diagnostics, :publication_reason, :publication_stage)
         expect(Legion::Apollo::Local).not_to have_received(:ingest) if stage == :prepare
@@ -78,7 +87,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
 
     it 'leaves a successful acknowledgment quiet and preserves programming errors' do
       expect(client.process_outcome(**receipt)).to include(success: true, lesson_status: :stored)
-      expect(native_log).not_to have_received(:warn)
+      expect(output.string).not_to include('Outcome lesson unacknowledged')
       allow(Legion::Apollo::Local).to receive(:query_by_tags).and_raise(NoMethodError)
       expect { client.process_outcome(**receipt, message_id: Digest::SHA256.hexdigest('programming-error')) }.to raise_error(NoMethodError)
     end

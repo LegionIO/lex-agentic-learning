@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.27] - 2026-12-31
+
+### Fixed
+- Render the bounded publication stage and actual typed owner reason in the existing warning message so native text and JSON logs preserve them. Publication outcomes, storage and retries remain unchanged.
+
 ## [0.1.26] - 2026-12-31
 
 ### Fixed

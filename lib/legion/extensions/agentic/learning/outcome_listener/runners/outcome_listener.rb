@@ -200,7 +200,9 @@ module Legion
                 end
                 return unless result[:lesson_status] == :unacknowledged
 
-                log.warn("Outcome lesson unacknowledged runner=#{payload[:runner_class]} function=#{payload[:function]}", **diagnostics)
+                stage = "publication_stage=#{diagnostics[:publication_stage]}"
+                reason = " publication_reason=#{diagnostics[:publication_reason]}".delete_suffix(' publication_reason=')
+                log.warn("Outcome lesson unacknowledged runner=#{payload[:runner_class]} function=#{payload[:function]} #{stage}#{reason}")
               end
 
               def outcome_lesson(result:, payload:, confidence:, receipt:, source:)

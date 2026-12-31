@@ -2,13 +2,13 @@
 
 require 'securerandom'
 
-require_relative 'fermentation/version'
-require_relative 'fermentation/helpers/constants'
-require_relative 'fermentation/helpers/substrate'
-require_relative 'fermentation/helpers/batch'
-require_relative 'fermentation/helpers/fermentation_engine'
-require_relative 'fermentation/runners/cognitive_fermentation'
-require_relative 'fermentation/client'
+require 'legion/extensions/agentic/learning/fermentation/version'
+require 'legion/extensions/agentic/learning/fermentation/helpers/constants'
+require 'legion/extensions/agentic/learning/fermentation/helpers/substrate'
+require 'legion/extensions/agentic/learning/fermentation/helpers/batch'
+require 'legion/extensions/agentic/learning/fermentation/helpers/fermentation_engine'
+require 'legion/extensions/agentic/learning/fermentation/runners/cognitive_fermentation'
+require 'legion/extensions/agentic/learning/fermentation/client'
 
 module Legion
   module Extensions

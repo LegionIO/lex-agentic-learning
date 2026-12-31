@@ -6,6 +6,7 @@
 - Validate canonical event identity and bounded technical observations before changing shared learning models.
 - Reconcile Apollo's accepted and pending receipts before model updates after restart, retaining the original publication predecessor.
 - Distinguish unavailable, invalid and incomplete technical history, including mismatched counts and row order.
+- Load the remaining Catalyst, Fermentation and Plasticity entrypoints through gem-rooted require paths.
 
 ### Added
 - Prepare native committed-event observation through a cancellable Once actor and bounded local Dispatch. The new `outcome_listener.local_events_enabled` setting defaults to false until the host transfers observation ownership.

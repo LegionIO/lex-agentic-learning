@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'legion/extensions/agentic/learning/outcome_listener/client'
+require 'legion/extensions/agentic/learning/outcome_listener/actors/outcome_observer'
 
 RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client do
   before { described_class.reset! }
@@ -95,6 +96,168 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client do
       expect(described_class.meta_client).not_to equal(previous_meta)
       expect(described_class.scaffolding_client).not_to equal(previous_scaffolding)
       expect(described_class.learning_rate_client).not_to equal(previous_rate)
+    end
+  end
+
+  describe 'local committed-event registration' do
+    include_context 'isolated learning settings'
+
+    let(:state) { Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState }
+    let(:callbacks) { Hash.new { |events, name| events[name] = [] } }
+    let(:jobs) { [] }
+    let(:event) do
+      { event: 'task.completed', status: 'task.completed', event_id: 'a' * 64,
+        runner_class: 'Legion::Extensions::Garden::Runners::Seeds', function: 'grow', task_id: 41, attempt_id: 'attempt-1',
+        task_reference: { task_id: 41, attempt_id: 'attempt-1', scope_sha256: 'b' * 64 } }
+    end
+
+    before do
+      stub_const('Legion::Events', Module.new)
+      stub_const('Legion::Dispatch', Module.new)
+      stub_const('Legion::Runner', Module.new)
+      allow(Legion::Events).to receive(:on) { |name, &callback|
+        callbacks[name] << callback
+        callback
+      }
+      allow(Legion::Events).to receive(:off) { |name, callback| callbacks[name].delete(callback) }
+      allow(Legion::Dispatch).to receive(:submit) { |&job|
+        jobs << job
+        true
+      }
+      allow(Legion::Runner).to receive(:run).and_return(success: true)
+    end
+
+    after do
+      state.stop_observing!(registration: @registration) if @registration
+      jobs.each(&:call)
+    end
+
+    it 'stays dormant by default and refuses invalid explicit activation flags' do
+      expect(state.start_observing!).to be_nil
+      expect(callbacks).to be_empty
+      learning[:outcome_listener][:local_events_enabled] = 'true'
+      expect(state.start_observing!).to be_nil
+      expect(Legion::Events).not_to have_received(:on)
+    end
+
+    it 'replaces only its own handles and preserves the actual operation through bounded native dispatch' do
+      learning[:outcome_listener].merge!(local_events_enabled: true, history_limit: 1)
+      first = state.start_observing!
+      expect(state.start_observing!).to equal(first)
+      retired = callbacks.fetch('task.completed').first
+      @registration = Concurrent::AtomicReference.new
+      expect(state.start_observing!(registration: @registration)).to equal(@registration)
+      state.stop_observing!(registration: first)
+      expect(callbacks.values.map(&:size)).to eq([1, 1])
+      retired.call(event)
+      expect(jobs).to be_empty
+
+      current = callbacks.fetch('task.completed').first
+      current.call(event)
+      current.call(event)
+      current.call(event.merge(event_id: 'c' * 64))
+      expect(jobs.size).to eq(1)
+      jobs.shift.call
+      expect(Legion::Runner).to have_received(:run).with(
+        runner_class: Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::OutcomeListener,
+        function: :process_outcome, generate_task: false, check_subtask: false,
+        args: { runner_class: event[:runner_class], function: 'grow', status: 'task.completed', message_id: event[:event_id],
+                source_agent: learning[:outcome_listener][:observer_source], task_reference: event[:task_reference] }
+      )
+      current.call(event.merge(event_id: 'c' * 64))
+      expect(jobs.size).to eq(1)
+      state.stop_observing!(registration: @registration)
+      expect(callbacks.values).to all(be_empty)
+      current.call(event)
+      expect(jobs.size).to eq(1)
+    end
+
+    it 'releases rejected submissions and refuses inconsistent, private and self-generated events' do
+      learning[:outcome_listener][:local_events_enabled] = true
+      @registration = state.start_observing!
+      callback = callbacks.fetch('task.failed').first
+      invalid = [event, event.merge(event: 'task.failed', status: 'task.failed', gaia_private: true),
+                 event.merge(event: 'task.failed', status: 'task.failed', incognito: true),
+                 event.merge(event: 'task.failed', status: 'task.failed', context: { access_scope: 'team' }),
+                 event.merge(event: 'task.failed', status: 'task.failed', runner_class: Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::OutcomeListener.to_s)]
+      invalid.each { |payload| callback.call(payload) }
+      expect(jobs).to be_empty
+      failed = event.merge(event: 'task.failed', status: 'task.exception')
+      allow(Legion::Dispatch).to receive(:submit).and_return(false)
+      callback.call(failed)
+      allow(Legion::Dispatch).to receive(:submit) { |&job|
+        jobs << job
+        true
+      }
+      callback.call(failed)
+      expect(jobs.size).to eq(1)
+      jobs.first.call
+      expect(Legion::Runner).to have_received(:run).with(hash_including(args: hash_including(function: 'grow', status: 'task.exception')))
+    end
+
+    it 'keeps the native Once actor dormant and cancels a delayed initial registration' do
+      actor_class = Legion::Extensions::Agentic::Learning::OutcomeListener::Actor::OutcomeObserver
+      expect(actor_class.superclass).to eq(Legion::Extensions::Actors::Once)
+      expect(actor_class.actor_options).to eq(use_runner: false, generate_task: false, check_subtask: false, remote_invocable: false)
+      actor = actor_class.new
+      expect(actor.enabled?).to be(false)
+      expect(actor.runner_class).to eq(actor_class)
+      expect(actor.runner_function).to eq(:action)
+      expect(actor.args).to eq({})
+      actor.cancel
+      learning[:outcome_listener][:local_events_enabled] = true
+      actor.action
+      expect(callbacks).to be_empty
+      expect(actor.instance_variable_get(:@once_cancelled)).to be(true)
+    end
+
+    it 'detaches a partial registration on runtime failure and propagates programming errors' do
+      learning[:outcome_listener][:local_events_enabled] = true
+      failure = IOError.new('event source unavailable')
+      allow(Legion::Events).to receive(:on).with('task.failed').and_raise(failure)
+      expect(state).to receive(:handle_exception).with(failure, level: :warn, operation: :start_outcome_observation)
+      expect(state.start_observing!).to be_nil
+      expect(callbacks.values).to all(be_empty)
+      allow(Legion::Events).to receive(:on).with('task.failed').and_raise(ArgumentError)
+      expect { state.start_observing! }.to raise_error(ArgumentError)
+      expect(callbacks.values).to all(be_empty)
+    end
+
+    it 'retires a cancellation racing subscription and cannot detach a newer actor registration' do
+      learning[:outcome_listener][:local_events_enabled] = true
+      actor_class = Legion::Extensions::Agentic::Learning::OutcomeListener::Actor::OutcomeObserver
+      actor = actor_class.new
+      paused = Queue.new
+      release = Queue.new
+      allow(Legion::Events).to receive(:on) do |name, &callback|
+        callbacks[name] << callback
+        if name == 'task.failed'
+          paused << true
+          release.pop
+        end
+        callback
+      end
+      setup = Thread.new { actor.action }
+      expect(paused.pop(timeout: 4)).to be(true)
+      actor.cancel
+      release << true
+      expect(setup.join(4)).not_to be_nil
+      expect(callbacks.values).to all(be_empty)
+      allow(Legion::Events).to receive(:on) { |name, &callback|
+        callbacks[name] << callback
+        callback
+      }
+      current = actor_class.new
+      current.action
+      current.action
+      actor.cancel
+      expect(callbacks.values.map(&:size)).to eq([1, 1])
+      current.cancel
+      expect(callbacks.values).to all(be_empty)
+    ensure
+      release&.push(true)
+      setup&.join(4)
+      current&.cancel
     end
   end
 end

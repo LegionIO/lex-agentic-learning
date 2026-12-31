@@ -30,26 +30,30 @@ module Legion
                 learning = Legion::Extensions::Agentic::Learning.settings
                 listener = learning[:outcome_listener]
                 raise ArgumentError, 'outcome_listener must be a hash' unless listener.is_a?(Hash)
-                return skip_outcome(:disabled) unless listener[:enabled] == true
+
+                refusal = observation_refusal(payload: payload, learning: learning, listener: listener)
+                return skip_outcome(refusal) if refusal
+
+                payload = canonical_payload(payload: payload)
 
                 limit, difficulty, completed, failed = listener.values_at(:history_limit, :default_difficulty, :success_confidence, :failure_confidence)
                 validate_delivery!(limit: limit, default_difficulty: difficulty, success_confidence: completed, failure_confidence: failed)
                 validate_observer_source!(source: listener[:observer_source])
 
                 log.debug("Outcome received identified=#{!payload[:message_id].to_s.strip.empty?} history_limit=#{limit}")
-                state = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState
-                result, receipt = state.outcome_mutex.synchronize do
-                  process_unique_outcome(payload: payload, limit: limit, default_difficulty: difficulty, observer: listener[:observer_source])
-                end
+                diagnostics = {}
+                prepared = prepare_observation(payload: payload, observer: listener[:observer_source], diagnostics: diagnostics)
+                result, receipt = admit_outcome(payload: payload, limit: limit, default_difficulty: difficulty,
+                                                observer: listener[:observer_source], prepared: prepared)
                 # Never hold the shared model lock across an Apollo call.
                 if result[:skipped] && !receipt
-                  log.debug('Outcome skipped reason=duplicate_outcome')
+                  log.debug("Outcome skipped reason=#{result[:reason]}")
                   return result
                 end
 
                 if result[:success] && learning[:write_to_apollo] == true
                   add_lesson(result: result, payload: payload, confidence: result[:outcome] ? completed : failed,
-                             threshold: learning[:min_lesson_severity], receipt: receipt)
+                             threshold: learning[:min_lesson_severity], receipt: receipt, diagnostics: diagnostics)
                 end
                 finish_outcome(result: result, receipt: receipt, status: payload[:status], started: started)
               rescue IOError, SystemCallError => e
@@ -61,6 +65,35 @@ module Legion
               end
 
               private
+
+              def observation_refusal(payload:, learning:, listener:, **)
+                return :disabled if learning[:enabled] == false || listener[:enabled] != true
+                return :self_observation if payload[:runner_class].to_s.delete_prefix('::') ==
+                                            Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::OutcomeListener.to_s
+                return :conflicting_event_identity if payload.key?(:event_id) && payload.key?(:message_id) && payload[:message_id] != payload[:event_id]
+
+                :invalid_observation unless outcome_observation(payload: payload)
+              end
+
+              def canonical_payload(payload:, **)
+                canonical = payload.key?(:event_id) ? payload.except(:event_id).merge(message_id: payload[:event_id]) : payload.dup
+                %i[runner_class function status source_agent message_id].each do |key|
+                  canonical[key] = canonical[key].dup.freeze if canonical[key].is_a?(String)
+                end
+                canonical
+              end
+
+              def admit_outcome(payload:, **)
+                state = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState
+                state.outcome_mutex.synchronize do
+                  current = Legion::Extensions::Agentic::Learning.settings
+                  policy = current[:outcome_listener]
+                  raise ArgumentError, 'outcome_listener must be a hash' unless policy.is_a?(Hash)
+                  next [skip_outcome(:disabled), nil] if current[:enabled] == false || policy[:enabled] != true
+
+                  process_unique_outcome(payload: payload, **)
+                end
+              end
 
               def finish_outcome(result:, receipt:, status:, started:, **)
                 settle_pending(receipt: receipt, result: result, status: status)
@@ -116,7 +149,28 @@ module Legion
                   function.ascii_only? && function.match?(/\A[A-Za-z_]\w{0,127}[?!]?\z/)
               end
 
-              def process_unique_outcome(payload:, limit:, default_difficulty:, observer:, **)
+              def prepare_observation(payload:, observer:, diagnostics:, **)
+                observation = outcome_observation(payload: payload)
+                return unless observation[:task_reference] && observer_receipt?(payload: payload, source: observer)
+
+                state = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState
+                key = [payload[:source_agent], payload[:message_id]]
+                return if state.outcome_mutex.synchronize { state.processed_outcomes.key?(key) }
+                return unless local_history_available?
+                return if private_outcome?(payload)
+
+                technical = technical_outcome(payload: payload)
+                lesson = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::LessonBuilder.build(
+                  runner_class: payload[:runner_class].to_s, function: payload[:function].to_s, domain: technical[:domain],
+                  success: technical[:outcome], source_agent: payload[:source_agent]
+                ).except(:recorded_at, :confidence).merge(observation).merge(event_id: payload[:message_id])
+                receipt = { lesson_digest: Digest::SHA256.hexdigest(json_dump(lesson)) }
+                receipt[:publication] = prepare_publication(lesson: lesson, source: observer, diagnostics: diagnostics, receipt: receipt)
+                receipt[:publication_prepared] = receipt[:publication].is_a?(Hash)
+                receipt.freeze
+              end
+
+              def process_unique_outcome(payload:, limit:, default_difficulty:, observer:, prepared: nil, **)
                 history = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState.processed_outcomes
                 history.shift while history.size > limit
                 message_id = payload[:message_id].to_s
@@ -125,27 +179,52 @@ module Legion
                 source = payload[:source_agent] || payload[:agent_id]
                 key = [source.to_s.dup.freeze, message_id.dup.freeze]
                 observation = outcome_observation(payload: payload)
-                if observation && observer_receipt?(payload: payload, source: observer)
-                  target = [source, payload[:runner_class].to_s.delete_prefix('::'), payload[:function].to_s,
-                            observation.dig(:task_reference, :scope_sha256)].map { |value| value&.dup&.freeze }.freeze
-                end
+                target = observation_target(payload: payload, observation: observation, observer: observer)
                 return redelivery(history: history, entry: history.fetch(key), target: target, status: payload[:status].to_s) if history.key?(key)
 
-                result = update_models(payload, default_difficulty: default_difficulty)
-                entry = result.slice(:success, :domain, :outcome, :evidence)
-                if target
-                  entry[:target] = target
-                  entry[:observation] = observation
-                end
+                result = durable_outcome(payload: payload, prepared: prepared)
+                return [result, nil] if result && result[:lesson_status]
+
+                result ||= update_models(payload, default_difficulty: default_difficulty)
+                entry = outcome_entry(result: result, target: target, observation: observation, prepared: prepared)
                 history[key] = entry
                 history.shift if history.size > limit
                 [result, target && entry]
+              end
+
+              def observation_target(payload:, observation:, observer:, **)
+                return unless observation && observer_receipt?(payload: payload, source: observer)
+
+                [payload[:source_agent], payload[:runner_class].to_s.delete_prefix('::'), payload[:function].to_s,
+                 observation.dig(:task_reference, :scope_sha256)].map { |value| value&.dup&.freeze }.freeze
+              end
+
+              def durable_outcome(payload:, prepared:, **)
+                return unless prepared && prepared[:existing]
+
+                result = technical_outcome(payload: payload).merge(success: true, updates: {}, skipped: true, reason: :duplicate_outcome)
+                if prepared[:durable_state] == 'accepted' && prepared[:publication]
+                  result[:lesson_status] = prepared[:head_event_id] == payload[:message_id] ? :deduplicated : :superseded
+                end
+                result
+              end
+
+              def outcome_entry(result:, target:, observation:, prepared:, **)
+                entry = result.slice(:success, :domain, :outcome, :evidence)
+                return entry unless target
+
+                entry[:target] = target
+                entry[:observation] = observation
+                entry.merge!(prepared) if prepared
+                entry[:reconciled] = true if prepared && prepared[:existing]
+                entry
               end
 
               # Claim only a failed publication. The original model update stands.
               # Replaying an older failure after recovery would reopen a closed check.
               def redelivery(history:, entry:, target:, status:, **)
                 result = entry.slice(:success, :domain, :outcome, :evidence).merge(skipped: true, reason: :duplicate_outcome)
+                result[:updates] = {} if entry[:reconciled]
                 return [result, nil] unless target && entry[:target] == target && entry[:pending] == status
                 return [result, nil] if superseded?(history: history, entry: entry)
 
@@ -161,21 +240,25 @@ module Legion
                 false
               end
 
-              def update_models(payload, default_difficulty:)
+              def technical_outcome(payload:, **)
                 runner_class_name = payload[:runner_class].to_s
-                status = payload[:status].to_s
                 domain = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::DomainExtractor.extract(runner_class_name: runner_class_name)
-                success = status == Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::COMPLETED_STATUS
+                success = payload[:status].to_s == Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::COMPLETED_STATUS
+                { domain: domain, outcome: success, evidence: :technical_execution }
+              end
+
+              def update_models(payload, default_difficulty:)
+                technical = technical_outcome(payload: payload)
+                domain, success = technical.values_at(:domain, :outcome)
                 updates = {}
                 updates[:meta_learning] = update_meta_learning_model(domain, success)
                 updates[:learning_rate] = update_learning_rate_model(domain, success)
                 updates[:scaffolding] = update_scaffolding_model(domain, success, payload, default_difficulty: default_difficulty)
 
-                { success: updates.values.all? { |update| update.is_a?(Hash) && !update.key?(:error) },
-                  domain: domain, outcome: success, evidence: :technical_execution, updates: updates }
+                technical.merge(success: updates.values.all? { |update| update.is_a?(Hash) && !update.key?(:error) }, updates: updates)
               end
 
-              def add_lesson(result:, payload:, confidence:, threshold:, receipt:, **)
+              def add_lesson(result:, payload:, confidence:, threshold:, receipt:, diagnostics: {}, **)
                 return unless threshold.is_a?(Numeric) && threshold.real? && threshold.finite? && threshold.between?(0.0, 1.0)
                 return if confidence < threshold
 
@@ -191,7 +274,6 @@ module Legion
                 # reference-only install has the namespace but cannot ingest.
                 return unless defined?(Legion::Apollo::Local) && Legion::Apollo::Local.respond_to?(:ingest)
 
-                diagnostics = {}
                 if receipt
                   publish_tracked_lesson(result: result, payload: payload, receipt: receipt, lesson: lesson, source: source, diagnostics: diagnostics)
                 else
@@ -226,8 +308,12 @@ module Legion
                 end
 
                 tracked = lesson.except(:recorded_at, :confidence).merge(event_id: payload.fetch(:message_id))
-                diagnostics.replace(publication_stage: :prepare, publication_check: :previous_preparation)
-                receipt[:publication] = prepare_publication(lesson: tracked, source: source, diagnostics: diagnostics) unless receipt.key?(:publication)
+                if receipt.key?(:publication)
+                  diagnostics.replace(publication_stage: :prepare, publication_check: :previous_preparation) if diagnostics.empty?
+                else
+                  receipt[:publication] = prepare_publication(lesson: tracked, source: source, diagnostics: diagnostics, receipt: receipt)
+                  receipt[:publication_prepared] = receipt[:publication].is_a?(Hash)
+                end
                 result[:lesson_status] = :unacknowledged
                 return unless receipt[:publication]
 
@@ -246,10 +332,16 @@ module Legion
               end
 
               def complete_history?(response:, **)
-                response.is_a?(Hash) && response[:success] == true && response[:complete] == true && response[:results].is_a?(Array)
+                return false unless response.is_a?(Hash) && response[:success] == true && response[:complete] == true && response[:results].is_a?(Array)
+
+                rows = response[:results]
+                return false unless response[:count].is_a?(Integer) && response[:count] == rows.size
+
+                ids = rows.map { |row| row[:id] if row.is_a?(Hash) }
+                ids.all? { |id| id.is_a?(Integer) && id.positive? } && ids.each_cons(2).all? { |newer, older| newer > older }
               end
 
-              def prepare_publication(lesson:, source:, diagnostics: {}, **)
+              def prepare_publication(lesson:, source:, diagnostics: {}, receipt: {}, **)
                 reference = lesson.fetch(:task_reference)
                 runner, function = lesson.fetch(:situation).split('#', 2)
                 diagnostics.replace(publication_stage: :prepare)
@@ -262,10 +354,44 @@ module Legion
                 diagnostics[:publication_check] = :complete_history
                 return false unless complete_history?(response: response) && response.key?(:publication_head) && response.key?(:publication_receipt)
 
-                build_publication(lesson: lesson, existing: response[:publication_receipt], head: response[:publication_head], diagnostics: diagnostics)
+                existing, head = response.values_at(:publication_receipt, :publication_head)
+                diagnostics.replace(publication_stage: :receipt_validation, publication_check: :event_task_content)
+                return false unless record_publication_receipt(existing: existing, head: head, lesson: lesson, receipt: receipt)
+
+                build_publication(lesson: lesson, existing: existing, head: head, diagnostics: diagnostics)
               rescue IOError, SystemCallError => e
                 handle_exception(e, level: :warn, operation: :prepare_outcome_publication)
                 false
+              end
+
+              def record_publication_receipt(existing:, head:, lesson:, receipt:, **)
+                receipt[:existing] = !existing.nil?
+                return false unless valid_publication_head?(head: head, lesson: lesson)
+                return true unless existing
+                return false unless existing.is_a?(Hash) && %w[pending accepted].include?(existing[:state])
+
+                receipt[:durable_state] = existing[:state].dup.freeze
+                if existing[:state] == 'accepted'
+                  return false unless existing[:knowledge_id].is_a?(Integer) && existing[:knowledge_id].positive? && head
+                else
+                  return false unless existing[:knowledge_id].nil?
+                end
+                receipt[:head_event_id] = head[:event_id].dup.freeze if head
+                true
+              end
+
+              def valid_publication_head?(head:, lesson:, **)
+                return true if head.nil?
+                return false unless head.is_a?(Hash)
+
+                format = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::RECEIPT_ID
+                return false unless head.values_at(:event_id, :content_digest).all? { |value| value.is_a?(String) && value.ascii_only? && value.match?(format) }
+
+                reference = outcome_task_reference(reference: head[:task_reference])
+                return false unless reference && reference[:scope_sha256] == lesson[:task_reference][:scope_sha256]
+                return true unless head[:event_id] == lesson[:event_id]
+
+                reference == lesson[:task_reference] && head[:content_digest] == Digest::SHA256.hexdigest(json_dump(lesson))
               end
 
               def build_publication(lesson:, existing:, head:, diagnostics: {}, **)
@@ -308,6 +434,7 @@ module Legion
                 return :unacknowledged unless response.is_a?(Hash) && response[:success] == true
 
                 if tracked
+                  return :unacknowledged unless response[:id].is_a?(Integer) && response[:id].positive?
                   return :unacknowledged unless %i[local deduplicated].include?(response[:mode])
                   return :superseded if response[:publication_status] == :superseded && response[:mode] == :deduplicated
                   return :unacknowledged unless response[:publication_status] == :accepted

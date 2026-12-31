@@ -29,7 +29,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning, '.settings' do
     expect(described_class.settings[:forecast]).to eq(max_episodes: 256, min_support: 3, input_limit: 256, max_misses: 1, min_consecutive: 2)
     expect(described_class.settings[:initiative_attempts]).to eq(report_limit: 128, input_limit: 128)
     expect(described_class.settings[:outcome_listener]).to eq(
-      enabled: true, history_limit: 1000, default_difficulty: 0.5, success_confidence: 0.7, failure_confidence: 0.5,
+      enabled: true, local_events_enabled: false, history_limit: 1000, default_difficulty: 0.5, success_confidence: 0.7, failure_confidence: 0.5,
       observer_source: 'system:task_observer', history_scan_limit: 4096
     )
   end

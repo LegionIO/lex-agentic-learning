@@ -49,6 +49,24 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
       expect(described_class.process_outcome(**completed_payload, request_id: 'test')).to include(success: true)
     end
 
+    it 'shares canonical event aliases across the client and runner and refuses conflicting identities before learning' do
+      id = 'a' * 64
+      expect(client.process_outcome(completed_payload, event_id: id)).to include(success: true)
+      expect(described_class.process_outcome(**completed_payload, message_id: id)).to include(reason: :duplicate_outcome)
+      expect(client.process_outcome(**completed_payload, message_id: id, event_id: 'b' * 64)).to include(reason: :conflicting_event_identity)
+      expect(Legion::Extensions::Agentic::Learning::OutcomeListener::Client.meta_client.meta_learning_stats[:episode_count]).to eq(1)
+    end
+
+    it 'refuses self-observation and malformed tracked metadata before updating any model' do
+      payload = completed_payload.merge(source_agent: learning[:outcome_listener][:observer_source], message_id: 'a' * 64)
+      expect(client.process_outcome(**payload, runner_class: "::#{described_class}", function: :process_outcome)).to include(reason: :self_observation)
+      [{ task_reference: nil }, { outcome_code: 'validation_failed' }].each do |fields|
+        expect(client.process_outcome(**payload, **fields)).to include(reason: :invalid_observation)
+      end
+      expect(Legion::Extensions::Agentic::Learning::OutcomeListener::Client.processed_outcomes).to be_empty
+      expect(Legion::Extensions::Agentic::Learning::OutcomeListener::Client.meta_client.meta_learning_stats[:episode_count]).to eq(0)
+    end
+
     it 'returns success hash for completed task' do
       result = client.process_outcome(**completed_payload)
       expect(result[:success]).to be true
@@ -334,6 +352,10 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
       expect(owner.processed_outcomes).to be_empty
       expect(owner.meta_client.meta_learning_stats[:episode_count]).to eq(0)
       listener[:enabled] = true
+      learning[:enabled] = false
+      expect(client.process_outcome(**input)).to include(reason: :disabled)
+      expect(owner.processed_outcomes).to be_empty
+      learning[:enabled] = true
       expect(described_class.process_outcome(**input)).to include(success: true, outcome: true)
     end
 

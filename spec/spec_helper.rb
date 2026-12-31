@@ -30,6 +30,18 @@ module Legion
 
       class Once
         include Legion::Extensions::Helpers::Lex
+
+        class << self
+          attr_reader :actor_options
+
+          %i[use_runner generate_task check_subtask remote_invocable].each do |option|
+            define_method(option) { |value| (@actor_options ||= {})[option] = value }
+          end
+        end
+
+        def cancel(**)
+          @once_cancelled = true
+        end
       end
     end
   end

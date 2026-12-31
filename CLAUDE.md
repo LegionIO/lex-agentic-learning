@@ -1,6 +1,6 @@
 # lex-agentic-learning
 
-The 15 modules under `Legion::Extensions::Agentic::Learning` cover learning, adaptation and knowledge acquisition. Version 0.1.22 registers [defaults](lib/legion/extensions/agentic/learning/settings.rb) under `extensions.agentic.learning`. See the [README](README.md) for the full module list, examples and verification commands.
+The 15 modules under `Legion::Extensions::Agentic::Learning` cover learning, adaptation and knowledge acquisition. Version 0.1.25 registers [defaults](lib/legion/extensions/agentic/learning/settings.rb) under `extensions.agentic.learning`. See the [README](README.md) for the full module list, examples and verification commands.
 
 ## Key Sub-Modules
 
@@ -44,7 +44,7 @@ The optional nested `OutcomeListener` subscription requires a host binding and c
 | `concurrent-ruby` >= 1.2 | Atomic turn admission and cancellation |
 | `legion-cache` >= 1.3.11 | Cache access |
 | `legion-crypt` >= 1.4.9 | Encryption/Vault |
-| `legion-data` >= 1.4.17 | DB persistence |
+| `legion-data` >= 1.11.12 | DB persistence and named local model support |
 | `legion-json` >= 1.2.1 | JSON serialization |
 | `legion-logging` >= 1.5.6 | Turn job logging with conversation and exchange IDs |
 | `legion-settings` >= 1.4.5 | Settings |

@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.25] - 2026-12-31
+
+### Fixed
+- Read technical outcome history through Apollo's public scoped query instead of reaching into its database.
+- Use Apollo 0.5.21 conditional publication receipts for tracked lessons without holding Learning locks across storage calls. Preserve the first predecessor on retry and isolate supersession by task scope.
+- Keep standalone model updates and ordinary lesson writes compatible. A durable observer write requires its actual task reference; older valid history remains readable.
+
+### Dependencies
+- Require released `legion-data >= 1.11.12` for named local model support, and exercise the optional Apollo `>= 0.5.21` contract in the full development suite.
+
 ## [0.1.24] - 2026-12-30
 
 ### Fixed

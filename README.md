@@ -5,7 +5,7 @@ Domain consolidation gem for learning, adaptation, and knowledge acquisition. Bu
 ## Overview
 
 **Gem**: `lex-agentic-learning`
-**Version**: 0.1.24
+**Version**: 0.1.25
 **Namespace**: `Legion::Extensions::Agentic::Learning`
 
 ## Sub-Modules
@@ -391,8 +391,8 @@ history[:outcomes].each do |row|
 end
 ```
 
-This client-only read requires a started local Apollo store with its named
-Knowledge model. It reads the current SQLite database and configured observer,
+This client-only read requires Apollo 0.5.21 or later with a started local store.
+It uses Apollo's public scoped query and the configured observer,
 never another installation or the shared database. It selects up to
 `outcome_listener.history_limit` recent rows, removes replayed IDs and returns
 the rows in insertion order. Each includes `id`, `runner_class`, `function`,
@@ -402,11 +402,14 @@ missing store, failed read or inconsistent history returns `success: false` and
 a reason. Mind Growth can use this history for a technical check. It supplies
 no human preference, consent or grade of usefulness.
 
-Core 1.9.82 can also supply `outcome_code` and
+The host observer supplies `outcome_code` when available and the actual
 `task_reference: { task_id:, attempt_id:, scope_sha256: }`. The code is a bounded
 identifier declared by the executing function; the scope is an opaque
 database/tenant namespace, not a credential or an approval. Learning preserves
-these optional fields in the tracked lesson and reader result. A pending retry
+these fields in the tracked lesson and reader result. New durable observer writes
+require the actual task reference and Apollo 0.5.21's conditional receipt. Missing
+identity leaves `lesson_status: :unavailable`, while ordinary standalone model
+updates and non-durable lessons retain their existing behavior. A pending retry
 uses the first delivery's frozen values, not substituted caller metadata.
 Malformed diagnostic envelopes cannot become tracked evidence. Older receipts
 remain readable without manufactured references.
@@ -427,15 +430,19 @@ Older rows outside that scan stay outside the result, even if every recent
 receipt was excluded. The default read and stored receipts are unchanged.
 
 For eligible lessons, `process_outcome` reports `lesson_status` as `stored`,
-`deduplicated`, `unavailable` or `unacknowledged`. The existing model-update
+`deduplicated`, `superseded`, `unavailable` or `unacknowledged`. The existing model-update
 result and standalone positional call remain unchanged.
 
 When the local writer cannot acknowledge a tracked receipt, redelivery of the
 same receipt can retry just its write while it remains in the bounded listener
 history. The response still reports `skipped: true` for the duplicate model
 update and includes `lesson_status` for the retried publication. A newer
-opposite result for the same operation prevents a stale retry. Learning
-starts no background retry worker.
+opposite result for the same operation and task scope prevents a stale retry.
+Apollo checks the original predecessor atomically; a conflicting or unacknowledged
+write keeps that predecessor and cannot silently rebase onto newer history.
+Learning holds no model or target lock across an Apollo call and starts no
+background retry worker. Its in-memory models remain process-local; a durable
+lesson receipt does not restore their previous state after restart.
 
 ## Private initiative feedback
 

@@ -3,6 +3,7 @@
 require 'legion/json'
 require 'legion/json/helper'
 require 'legion/logging'
+require 'digest/sha2'
 require 'legion/extensions/agentic/learning/settings'
 require 'legion/extensions/agentic/learning/outcome_listener/helpers/constants'
 require 'legion/extensions/agentic/learning/outcome_listener/helpers/domain_extractor'
@@ -124,8 +125,10 @@ module Legion
                 source = payload[:source_agent] || payload[:agent_id]
                 key = [source.to_s.dup.freeze, message_id.dup.freeze]
                 observation = outcome_observation(payload: payload)
-                target = "#{source}##{payload[:runner_class]}##{payload[:function]}".freeze if observation && observer_receipt?(payload: payload,
-                                                                                                                                source:  observer)
+                if observation && observer_receipt?(payload: payload, source: observer)
+                  target = [source, payload[:runner_class].to_s.delete_prefix('::'), payload[:function].to_s,
+                            observation.dig(:task_reference, :scope_sha256)].map { |value| value&.dup&.freeze }.freeze
+                end
                 return redelivery(history: history, entry: history.fetch(key), target: target, status: payload[:status].to_s) if history.key?(key)
 
                 result = update_models(payload, default_difficulty: default_difficulty)
@@ -209,23 +212,83 @@ module Legion
               end
 
               def publish_tracked_lesson(result:, payload:, receipt:, lesson:, source:, **)
-                state = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState
-                state.target_lock(target: receipt[:target]).synchronize do
-                  if superseded?(history: state.processed_outcomes, entry: receipt)
-                    result[:lesson_status] = :superseded
-                    log.warn('Outcome lesson retry superseded')
-                    next
-                  end
+                return unless receipt[:observation][:task_reference] && local_history_available?
 
-                  tracked = lesson.except(:recorded_at, :confidence).merge(event_id: payload.fetch(:message_id))
-                  response = write_apollo_lesson(writer: Legion::Apollo::Local, lesson: tracked,
-                                                 source_agent: source, confidence: lesson[:confidence])
-                  result[:lesson_status] = lesson_status(response: response)
+                state = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState
+                stale = state.outcome_mutex.synchronize { superseded?(history: state.processed_outcomes, entry: receipt) }
+                if stale
+                  result[:lesson_status] = :superseded
+                  log.warn('Outcome lesson retry superseded')
+                  return
                 end
+
+                tracked = lesson.except(:recorded_at, :confidence).merge(event_id: payload.fetch(:message_id))
+                receipt[:publication] = prepare_publication(lesson: tracked, source: source) unless receipt.key?(:publication)
+                result[:lesson_status] = :unacknowledged
+                return unless receipt[:publication]
+
+                response = write_apollo_lesson(writer: Legion::Apollo::Local, lesson: tracked, source_agent: source,
+                                               confidence: lesson[:confidence], publication: receipt[:publication])
+                result[:lesson_status] = lesson_status(response: response, tracked: true)
               end
 
-              def lesson_status(response:)
+              # Apollo is optional. Before 0.5.21 scoped reads and conditional
+              # receipts cannot establish the required publication contract.
+              def local_history_available?(**)
+                return false unless defined?(Legion::Apollo::Local)
+
+                package = Gem.loaded_specs['legion-apollo']
+                package && package.version >= Gem::Version.new('0.5.21') && Legion::Apollo::Local.started?
+              end
+
+              def complete_history?(response:, **)
+                response.is_a?(Hash) && response[:success] == true && response[:complete] == true && response[:results].is_a?(Array)
+              end
+
+              def prepare_publication(lesson:, source:, **)
+                reference = lesson.fetch(:task_reference)
+                runner, function = lesson.fetch(:situation).split('#', 2)
+                response = Legion::Apollo::Local.query_by_tags(
+                  tags: [], limit: 1, source_agent: source, source_channel: 'task_outcome', order: :id_desc,
+                  scope: { access_scope: 'private', latest: true, inferences: false, owner: :none },
+                  publication_target: { runner_class: runner, function: function, scope_sha256: reference[:scope_sha256], event_id: lesson[:event_id] }
+                )
+                return false unless complete_history?(response: response) && response.key?(:publication_head) && response.key?(:publication_receipt)
+
+                build_publication(lesson: lesson, existing: response[:publication_receipt], head: response[:publication_head])
+              rescue IOError, SystemCallError => e
+                handle_exception(e, level: :warn, operation: :prepare_outcome_publication)
+                false
+              end
+
+              def build_publication(lesson:, existing:, head:, **)
+                reference = lesson.fetch(:task_reference)
+                if existing
+                  return false unless existing.is_a?(Hash) && existing.key?(:predecessor_event_id) &&
+                                      existing[:event_id] == lesson[:event_id] && existing[:task_reference] == reference &&
+                                      existing[:content_digest] == Digest::SHA256.hexdigest(json_dump(lesson))
+
+                  predecessor = existing[:predecessor_event_id]
+                else
+                  return false unless head.nil? || head.is_a?(Hash)
+                  return false if head && !head[:event_id].is_a?(String)
+
+                  predecessor = head&.[](:event_id)
+                end
+                format = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::RECEIPT_ID
+                return false unless predecessor.nil? || (predecessor.is_a?(String) && predecessor.match?(format))
+
+                { event_id: lesson[:event_id], task_reference: reference, predecessor_event_id: predecessor }.freeze
+              end
+
+              def lesson_status(response:, tracked: false)
                 return :unacknowledged unless response.is_a?(Hash) && response[:success] == true
+
+                if tracked
+                  return :unacknowledged unless %i[local deduplicated].include?(response[:mode])
+                  return :superseded if response[:publication_status] == :superseded && response[:mode] == :deduplicated
+                  return :unacknowledged unless response[:publication_status] == :accepted
+                end
                 return :deduplicated if response[:mode] == :deduplicated
 
                 response[:id].is_a?(Integer) && response[:id].positive? ? :stored : :unacknowledged
@@ -325,7 +388,7 @@ module Legion
                 result[:id]
               end
 
-              def write_apollo_lesson(writer:, lesson:, source_agent:, confidence: nil, **)
+              def write_apollo_lesson(writer:, lesson:, source_agent:, confidence: nil, publication: nil, **)
                 channel = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::TECHNICAL_CHANNEL if lesson[:event_id]
                 writer.ingest(
                   content:                 json_dump(lesson),
@@ -337,6 +400,7 @@ module Legion
                   content_type:            'task_outcome_lesson',
                   knowledge_domain:        'learning',
                   confidence:              confidence,
+                  publication:             publication,
                   identity_principal_id:   nil,
                   identity_canonical_name: nil,
                   identity_id:             nil

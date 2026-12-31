@@ -2,8 +2,6 @@
 
 require 'forwardable'
 require 'time'
-require 'sequel'
-require 'legion/data/helper'
 require 'legion/extensions/agentic/learning/outcome_listener/helpers/listener_state'
 require 'legion/extensions/agentic/learning/outcome_listener/runners/outcome_listener'
 
@@ -14,7 +12,6 @@ module Legion
         module OutcomeListener
           class Client
             include Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::OutcomeListener
-            include Legion::Data::Helper
             extend SingleForwardable
 
             def_delegators Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::ListenerState,
@@ -47,27 +44,21 @@ module Legion
                 end
               end
 
-              # Apollo is optional. Its local adapter defines this model only
-              # after migrating and opening the installation's SQLite store.
-              return unavailable_outcomes(reason: :unavailable) unless defined?(Legion::Data::Model::Local::Apollo::Knowledge)
-              return unavailable_outcomes(reason: :unavailable) unless Legion::Apollo::Local.started?
+              return unavailable_outcomes(reason: :unavailable) unless local_history_available?
 
               channel = Legion::Extensions::Agentic::Learning::OutcomeListener::Helpers::Constants::TECHNICAL_CHANNEL
-              scope = Legion::Data::Model::Local::Apollo::Knowledge.on(database: local_data_connection)
-              rows = scope.active(now: Time.now.utc.iso8601(3))
-                          .where(source_channel: channel, source_agent: source, access_scope: 'private', is_inference: false,
-                                 is_latest: true, identity_principal_id: nil, identity_id: nil, identity_canonical_name: nil)
-                          .select(:content, :created_at, :access_scope, :tags, :source_channel)
-                          .order(Sequel.desc(:id))
-              unless excluded.empty?
-                # Bound the newest eligible source rows even if each one is a
-                # diagnostic. Keep invalid JSON for the normal decoder.
-                payload = Sequel.case({ Sequel.function(:json_valid, :content) => :content }, '{}')
-                situation = Sequel.function(:coalesce, Sequel.function(:json_extract, payload, '$.situation'), '')
-                rows = rows.select_append(:id).limit(scan_limit).from_self.exclude(situation => excluded).order(Sequel.desc(:id))
+              response = Legion::Apollo::Local.query_by_tags(
+                tags: [], limit: limit, source_agent: source, source_channel: channel,
+                scope: { access_scope: 'private', latest: true, inferences: false, owner: :none }, order: :id_desc,
+                exclude_situations: excluded, scan_limit: excluded.empty? ? nil : scan_limit
+              )
+              unless complete_history?(response: response)
+                reason = response.is_a?(Hash) && response[:error] == :protected_history ? :invalid_history : :storage_error
+                return unavailable_outcomes(reason: reason)
               end
-              read_outcomes(rows: rows.limit(limit).all, source: source)
-            rescue Sequel::DatabaseError, Sequel::PoolTimeout, IOError, SystemCallError => e
+
+              read_outcomes(rows: response[:results], source: source)
+            rescue IOError, SystemCallError => e
               handle_exception(e, level: :warn, operation: :read_technical_outcomes)
               unavailable_outcomes(reason: :storage_error)
             end

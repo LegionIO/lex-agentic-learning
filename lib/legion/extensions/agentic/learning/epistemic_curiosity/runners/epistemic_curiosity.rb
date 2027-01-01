@@ -13,7 +13,8 @@ module Legion
               include Legion::Extensions::Helpers::Lex if Legion::Extensions.const_defined?(:Helpers, false) &&
                                                           Legion::Extensions::Helpers.const_defined?(:Lex, false)
 
-              def create_gap(question:, domain:, gap_type: :factual, urgency: Helpers::Constants::DEFAULT_URGENCY, **)
+              def create_gap(question:, domain:, gap_type: :factual,
+                             urgency: Legion::Extensions::Agentic::Learning::EpistemicCuriosity::Helpers::Constants::DEFAULT_URGENCY, **)
                 result = engine.create_gap(question: question, domain: domain, gap_type: gap_type, urgency: urgency)
                 if result[:created]
                   log.info "[epistemic_curiosity] gap created: id=#{result[:gap][:id]} domain=#{domain} type=#{gap_type}"
@@ -101,7 +102,7 @@ module Legion
               private
 
               def engine
-                @engine ||= Helpers::CuriosityEngine.new
+                @engine ||= Legion::Extensions::Agentic::Learning::EpistemicCuriosity::Helpers::CuriosityEngine.new
               end
             end
           end

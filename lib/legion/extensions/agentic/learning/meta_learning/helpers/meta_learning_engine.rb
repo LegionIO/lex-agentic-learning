@@ -7,7 +7,7 @@ module Legion
         module MetaLearning
           module Helpers
             class MetaLearningEngine
-              include Constants
+              include Legion::Extensions::Agentic::Learning::MetaLearning::Helpers::Constants
 
               attr_reader :domains, :strategies, :episodes
 
@@ -20,7 +20,8 @@ module Legion
               def create_domain(name:, learning_rate: DEFAULT_LEARNING_RATE, related_domains: [])
                 return { error: :limit_reached } if @domains.size >= MAX_DOMAINS
 
-                domain = LearningDomain.new(name: name, learning_rate: learning_rate, related_domains: related_domains)
+                domain = Legion::Extensions::Agentic::Learning::MetaLearning::Helpers::LearningDomain.new(name: name, learning_rate: learning_rate,
+                                                                                                          related_domains: related_domains)
                 @domains[domain.id] = domain
                 domain
               end
@@ -29,7 +30,7 @@ module Legion
                 return { error: :limit_reached } if @strategies.size >= MAX_STRATEGIES
                 return { error: :invalid_strategy_type } unless STRATEGY_TYPES.include?(strategy_type)
 
-                strategy = Strategy.new(name: name, strategy_type: strategy_type)
+                strategy = Legion::Extensions::Agentic::Learning::MetaLearning::Helpers::Strategy.new(name: name, strategy_type: strategy_type)
                 @strategies[strategy.id] = strategy
                 strategy
               end

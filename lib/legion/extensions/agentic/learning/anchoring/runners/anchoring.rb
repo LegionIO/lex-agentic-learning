@@ -89,7 +89,7 @@ module Legion
               private
 
               def anchor_store
-                @anchor_store ||= Helpers::AnchorStore.new
+                @anchor_store ||= Legion::Extensions::Agentic::Learning::Anchoring::Helpers::AnchorStore.new
               end
             end
           end

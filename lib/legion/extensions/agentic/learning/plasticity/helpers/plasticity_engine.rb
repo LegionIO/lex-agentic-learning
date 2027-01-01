@@ -7,7 +7,7 @@ module Legion
         module Plasticity
           module Helpers
             class PlasticityEngine
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Plasticity::Helpers::Constants
 
               def initialize
                 @pathways        = {}
@@ -16,8 +16,8 @@ module Legion
 
               def create_pathway(label:, pathway_type: :synaptic, initial_strength: 0.3)
                 prune_if_needed
-                pathway = NeuralPathway.new(label: label, pathway_type: pathway_type,
-                                            initial_strength: initial_strength)
+                pathway = Legion::Extensions::Agentic::Learning::Plasticity::Helpers::NeuralPathway.new(label: label, pathway_type: pathway_type,
+                                                                                                        initial_strength: initial_strength)
                 @pathways[pathway.id] = pathway
                 pathway
               end

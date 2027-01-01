@@ -9,7 +9,7 @@ module Legion
         module Procedural
           module Helpers
             class Production
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Procedural::Helpers::Constants
 
               attr_reader :id, :condition, :action, :domain, :skill_id,
                           :execution_count, :success_count, :created_at, :last_executed_at

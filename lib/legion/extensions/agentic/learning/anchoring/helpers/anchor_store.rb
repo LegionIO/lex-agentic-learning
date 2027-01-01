@@ -7,7 +7,7 @@ module Legion
         module Anchoring
           module Helpers
             class AnchorStore
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Anchoring::Helpers::Constants
 
               def initialize
                 @anchors    = {} # domain (Symbol) -> Array<Anchor>
@@ -18,11 +18,11 @@ module Legion
                 domain = domain.to_sym
                 @anchors[domain] ||= []
 
-                anchor = Anchor.new(value: value, domain: domain)
+                anchor = Legion::Extensions::Agentic::Learning::Anchoring::Helpers::Anchor.new(value: value, domain: domain)
                 @anchors[domain] << anchor
 
-                if @anchors[domain].size > Constants::MAX_ANCHORS_PER_DOMAIN
-                  @anchors[domain] = @anchors[domain].sort_by(&:strength).last(Constants::MAX_ANCHORS_PER_DOMAIN)
+                if @anchors[domain].size > Legion::Extensions::Agentic::Learning::Anchoring::Helpers::Constants::MAX_ANCHORS_PER_DOMAIN
+                  @anchors[domain] = @anchors[domain].sort_by(&:strength).last(Legion::Extensions::Agentic::Learning::Anchoring::Helpers::Constants::MAX_ANCHORS_PER_DOMAIN)
                 end
 
                 prune_domains
@@ -50,7 +50,7 @@ module Legion
                 return { anchored_estimate: estimate.to_f, pull_strength: 0.0, anchor_value: nil, correction: 0.0 } if anchor.nil?
 
                 anchored  = anchor.pull(estimate: estimate)
-                pull_str  = anchor.strength * Constants::DEFAULT_ANCHOR_WEIGHT
+                pull_str  = anchor.strength * Legion::Extensions::Agentic::Learning::Anchoring::Helpers::Constants::DEFAULT_ANCHOR_WEIGHT
                 correction = estimate.to_f - anchored
 
                 anchor.reinforce(observed_value: estimate)
@@ -71,7 +71,7 @@ module Legion
                 diff       = value.to_f - reference
                 gain_loss  = diff >= 0 ? :gain : :loss
                 raw_mag    = diff.abs
-                magnitude  = gain_loss == :loss ? raw_mag * Constants::LOSS_AVERSION_FACTOR : raw_mag
+                magnitude  = gain_loss == :loss ? raw_mag * Legion::Extensions::Agentic::Learning::Anchoring::Helpers::Constants::LOSS_AVERSION_FACTOR : raw_mag
 
                 { perceived_value: value.to_f, gain_or_loss: gain_loss, magnitude: magnitude, reference: reference, raw_diff: diff }
               end
@@ -81,7 +81,7 @@ module Legion
                 @anchors.each_value do |arr|
                   arr.each(&:decay)
                   before = arr.size
-                  arr.reject! { |a| a.strength < Constants::ANCHOR_FLOOR }
+                  arr.reject! { |a| a.strength < Legion::Extensions::Agentic::Learning::Anchoring::Helpers::Constants::ANCHOR_FLOOR }
                   pruned += (before - arr.size)
                 end
                 @anchors.reject! { |_, arr| arr.empty? }
@@ -94,7 +94,7 @@ module Legion
                 @references[domain] = new_reference.to_f
 
                 diff = (new_reference.to_f - old.to_f).abs
-                significant = diff >= Constants::REFERENCE_SHIFT_THRESHOLD
+                significant = diff >= Legion::Extensions::Agentic::Learning::Anchoring::Helpers::Constants::REFERENCE_SHIFT_THRESHOLD
 
                 { domain: domain, old_reference: old, new_reference: new_reference.to_f, significant: significant }
               end
@@ -118,7 +118,7 @@ module Legion
               private
 
               def prune_domains
-                return unless @anchors.size > Constants::MAX_DOMAINS
+                return unless @anchors.size > Legion::Extensions::Agentic::Learning::Anchoring::Helpers::Constants::MAX_DOMAINS
 
                 oldest_domain = @anchors.min_by { |_, arr| arr.map(&:last_accessed).min }&.first
                 @anchors.delete(oldest_domain) if oldest_domain

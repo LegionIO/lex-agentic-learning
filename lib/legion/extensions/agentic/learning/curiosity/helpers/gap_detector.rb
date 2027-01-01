@@ -17,7 +17,7 @@ module Legion
                 gaps = detectors.zip(methods).flat_map { |key, method| send(method, prior_results[key]) }
 
                 gaps
-                  .select { |g| g[:information_gain] >= Constants::INFORMATION_GAIN_THRESHOLD }
+                  .select { |g| g[:information_gain] >= Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::INFORMATION_GAIN_THRESHOLD }
                   .sort_by { |g| -((g[:salience] * 0.6) + (g[:information_gain] * 0.4)) }
               end
 
@@ -63,7 +63,7 @@ module Legion
               # -- private helpers below --
 
               def sparse_traces?(traces)
-                traces.is_a?(Array) && traces.size < Constants::EMPTY_RETRIEVAL_THRESHOLD
+                traces.is_a?(Array) && traces.size < Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::EMPTY_RETRIEVAL_THRESHOLD
               end
 
               def weak_traces?(traces)
@@ -74,7 +74,7 @@ module Legion
 
               def low_confidence?(result)
                 c = result[:confidence]
-                c.is_a?(Numeric) && c < Constants::LOW_CONFIDENCE_THRESHOLD
+                c.is_a?(Numeric) && c < Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::LOW_CONFIDENCE_THRESHOLD
               end
 
               def failed_prediction?(result)
@@ -82,7 +82,7 @@ module Legion
               end
 
               def novel_unfamiliar?(valence)
-                (valence[:novelty] || 0.0) > Constants::DIVERSIVE_NOVELTY_THRESHOLD &&
+                (valence[:novelty] || 0.0) > Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::DIVERSIVE_NOVELTY_THRESHOLD &&
                   (valence[:familiarity] || 1.0) < 0.3
               end
 

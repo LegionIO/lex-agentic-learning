@@ -11,12 +11,12 @@ module Legion
       module Learning
         module Anchoring
           class Client
-            include Runners::Anchoring
+            include Legion::Extensions::Agentic::Learning::Anchoring::Runners::Anchoring
 
             attr_reader :anchor_store
 
             def initialize(anchor_store: nil, **)
-              @anchor_store = anchor_store || Helpers::AnchorStore.new
+              @anchor_store = anchor_store || Legion::Extensions::Agentic::Learning::Anchoring::Helpers::AnchorStore.new
             end
           end
         end

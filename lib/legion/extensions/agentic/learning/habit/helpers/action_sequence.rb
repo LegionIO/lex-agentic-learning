@@ -9,7 +9,7 @@ module Legion
         module Habit
           module Helpers
             class ActionSequence
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants
 
               attr_reader :id, :actions, :context, :execution_count, :success_count,
                           :strength, :maturity, :last_executed, :created_at
@@ -32,16 +32,16 @@ module Legion
                 @last_executed    = Time.now.utc
 
                 @strength = if success
-                              [@strength + Constants::REINFORCEMENT_RATE, 1.0].min
+                              [@strength + Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants::REINFORCEMENT_RATE, 1.0].min
                             else
-                              [@strength - Constants::REINFORCEMENT_RATE, 0.0].max
+                              [@strength - Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants::REINFORCEMENT_RATE, 0.0].max
                             end
 
                 update_maturity
               end
 
               def cognitive_cost
-                Constants::COGNITIVE_COST[@maturity]
+                Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants::COGNITIVE_COST[@maturity]
               end
 
               def success_rate
@@ -53,7 +53,7 @@ module Legion
               def matches_context?(ctx)
                 return true if ctx.empty?
 
-                relevant = Constants::CONTEXT_DIMENSIONS.select { |d| @context.key?(d) || ctx.key?(d) }
+                relevant = Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants::CONTEXT_DIMENSIONS.select { |d| @context.key?(d) || ctx.key?(d) }
                 return true if relevant.empty?
 
                 matches = relevant.count { |d| @context[d] == ctx[d] }
@@ -61,8 +61,8 @@ module Legion
               end
 
               def decay
-                @strength -= Constants::DECAY_RATE
-                @strength >= Constants::HABIT_STRENGTH_FLOOR
+                @strength -= Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants::DECAY_RATE
+                @strength >= Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants::HABIT_STRENGTH_FLOOR
               end
 
               def mature?
@@ -106,8 +106,8 @@ module Legion
               private
 
               def update_maturity
-                new_stage = Constants::MATURITY_STAGES.reverse.find do |stage|
-                  @execution_count >= Constants::MATURITY_THRESHOLDS[stage]
+                new_stage = Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants::MATURITY_STAGES.reverse.find do |stage|
+                  @execution_count >= Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants::MATURITY_THRESHOLDS[stage]
                 end
                 @maturity = new_stage || :novel
               end

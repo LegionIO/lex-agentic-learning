@@ -14,15 +14,17 @@ module Legion
               end
 
               def create_chrysalis(chrysalis_type:, content:, **)
-                return { success: false, reason: :capacity_exceeded } if @chrysalises.size >= Helpers::Constants::MAX_CHRYSALISES
+                if @chrysalises.size >= Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Constants::MAX_CHRYSALISES
+                  return { success: false, reason: :capacity_exceeded }
+                end
 
-                c = Chrysalis.new(chrysalis_type: chrysalis_type, content: content)
+                c = Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Chrysalis.new(chrysalis_type: chrysalis_type, content: content)
                 @chrysalises[c.id] = c
                 { success: true, chrysalis: c.to_h }
               end
 
               def create_cocoon(environment:, **)
-                cocoon = Cocoon.new(environment: environment)
+                cocoon = Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Cocoon.new(environment: environment)
                 @cocoons[cocoon.id] = cocoon
                 { success: true, cocoon: cocoon.to_h }
               end
@@ -57,7 +59,7 @@ module Legion
                 return { success: false, reason: :not_found } unless c
                 return { success: false, reason: :already_butterfly } if c.butterfly?
 
-                rate = Helpers::Constants::TRANSFORMATION_RATE
+                rate = Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Constants::TRANSFORMATION_RATE
                 if (cid = @sheltered[chrysalis_id])
                   cocoon = @cocoons[cid]
                   rate  += cocoon.growth_modifier if cocoon
@@ -105,7 +107,7 @@ module Legion
                 @chrysalises.each_value do |c|
                   next unless %i[cocooned transforming].include?(c.stage)
 
-                  rate = Helpers::Constants::TRANSFORMATION_RATE
+                  rate = Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Constants::TRANSFORMATION_RATE
                   if (cid = @sheltered[c.id])
                     cocoon = @cocoons[cid]
                     rate  += cocoon.growth_modifier if cocoon

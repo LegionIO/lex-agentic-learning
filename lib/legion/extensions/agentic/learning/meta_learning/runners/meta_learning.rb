@@ -10,7 +10,7 @@ module Legion
               include Legion::Extensions::Helpers::Lex if Legion::Extensions.const_defined?(:Helpers, false) &&
                                                           Legion::Extensions::Helpers.const_defined?(:Lex, false)
 
-              def create_learning_domain(name:, learning_rate: Helpers::Constants::DEFAULT_LEARNING_RATE,
+              def create_learning_domain(name:, learning_rate: Legion::Extensions::Agentic::Learning::MetaLearning::Helpers::Constants::DEFAULT_LEARNING_RATE,
                                          related_domains: [], **)
                 result = engine.create_domain(name: name, learning_rate: learning_rate, related_domains: related_domains)
                 if result.is_a?(Hash) && result[:error]
@@ -107,7 +107,7 @@ module Legion
               private
 
               def engine
-                @engine ||= Helpers::MetaLearningEngine.new
+                @engine ||= Legion::Extensions::Agentic::Learning::MetaLearning::Helpers::MetaLearningEngine.new
               end
             end
           end

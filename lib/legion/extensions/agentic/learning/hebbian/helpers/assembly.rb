@@ -7,7 +7,7 @@ module Legion
         module Hebbian
           module Helpers
             class Assembly
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Hebbian::Helpers::Constants
 
               attr_reader :id, :member_ids, :formed_at, :activation_count, :last_activated
               attr_accessor :coherence

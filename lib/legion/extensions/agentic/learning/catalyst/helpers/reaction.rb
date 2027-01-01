@@ -9,7 +9,7 @@ module Legion
         module Catalyst
           module Helpers
             class Reaction
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Catalyst::Helpers::Constants
 
               attr_reader :id, :reaction_type, :reactants, :activation_energy,
                           :yield_value, :catalyzed, :catalyst_id, :completed, :created_at

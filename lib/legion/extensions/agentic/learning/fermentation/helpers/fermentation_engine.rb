@@ -7,7 +7,7 @@ module Legion
         module Fermentation
           module Helpers
             class FermentationEngine
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Fermentation::Helpers::Constants
 
               def initialize
                 @substrates = {}
@@ -17,8 +17,8 @@ module Legion
               def create_substrate(substrate_type:, domain:, content: '', potency: nil, volatility: nil)
                 return nil unless SUBSTRATE_TYPES.include?(substrate_type.to_sym)
 
-                sub = Substrate.new(substrate_type: substrate_type, domain: domain, content: content,
-                                    potency: potency, volatility: volatility)
+                sub = Legion::Extensions::Agentic::Learning::Fermentation::Helpers::Substrate.new(substrate_type: substrate_type, domain: domain,
+                                                                                                  content: content, potency: potency, volatility: volatility)
                 @substrates[sub.id] = sub
                 batch = find_or_create_batch(domain: domain)
                 batch.add_substrate(sub)
@@ -99,11 +99,11 @@ module Legion
                   total_substrates:   @substrates.size,
                   total_batches:      @batches.size,
                   overall_potency:    overall_potency,
-                  potency_label:      Constants.label_for(POTENCY_LABELS, overall_potency),
+                  potency_label:      Legion::Extensions::Agentic::Learning::Fermentation::Helpers::Constants.label_for(POTENCY_LABELS, overall_potency),
                   overall_maturity:   overall_maturity,
-                  maturity_label:     Constants.label_for(MATURITY_LABELS, overall_maturity),
+                  maturity_label:     Legion::Extensions::Agentic::Learning::Fermentation::Helpers::Constants.label_for(MATURITY_LABELS, overall_maturity),
                   overall_volatility: overall_volatility,
-                  volatility_label:   Constants.label_for(VOLATILITY_LABELS, overall_volatility),
+                  volatility_label:   Legion::Extensions::Agentic::Learning::Fermentation::Helpers::Constants.label_for(VOLATILITY_LABELS, overall_volatility),
                   yield_rate:         yield_rate,
                   ripe_count:         ripe_substrates.size,
                   peak_count:         peak_substrates.size,
@@ -128,7 +128,7 @@ module Legion
 
               def find_or_create_batch(domain:)
                 key = domain.to_sym
-                @batches[key] ||= Batch.new(domain: key)
+                @batches[key] ||= Legion::Extensions::Agentic::Learning::Fermentation::Helpers::Batch.new(domain: key)
               end
 
               def prune_substrates

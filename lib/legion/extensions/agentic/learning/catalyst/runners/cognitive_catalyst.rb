@@ -12,7 +12,9 @@ module Legion
 
               def create_catalyst(catalyst_type:, domain:, potency: nil, specificity: nil, engine: nil, **)
                 e = engine || default_engine
-                raise ArgumentError, "invalid catalyst_type: #{catalyst_type}" unless Helpers::Constants::CATALYST_TYPES.include?(catalyst_type.to_sym)
+                unless Legion::Extensions::Agentic::Learning::Catalyst::Helpers::Constants::CATALYST_TYPES.include?(catalyst_type.to_sym)
+                  raise ArgumentError, "invalid catalyst_type: #{catalyst_type}"
+                end
 
                 opts = {
                   catalyst_type: catalyst_type.to_sym,
@@ -32,7 +34,9 @@ module Legion
 
               def create_reaction(reaction_type:, reactants:, activation_energy: nil, engine: nil, **)
                 e = engine || default_engine
-                raise ArgumentError, "invalid reaction_type: #{reaction_type}" unless Helpers::Constants::REACTION_TYPES.include?(reaction_type.to_sym)
+                unless Legion::Extensions::Agentic::Learning::Catalyst::Helpers::Constants::REACTION_TYPES.include?(reaction_type.to_sym)
+                  raise ArgumentError, "invalid reaction_type: #{reaction_type}"
+                end
 
                 opts = {
                   reaction_type: reaction_type.to_sym,
@@ -92,7 +96,7 @@ module Legion
               private
 
               def default_engine
-                @default_engine ||= Helpers::CatalystEngine.new
+                @default_engine ||= Legion::Extensions::Agentic::Learning::Catalyst::Helpers::CatalystEngine.new
               end
             end
           end

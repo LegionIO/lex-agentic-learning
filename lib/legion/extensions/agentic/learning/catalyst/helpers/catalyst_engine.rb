@@ -7,7 +7,7 @@ module Legion
         module Catalyst
           module Helpers
             class CatalystEngine
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Catalyst::Helpers::Constants
 
               def initialize
                 @catalysts = {}
@@ -21,7 +21,7 @@ module Legion
                 end
 
                 evict_oldest_catalyst if @catalysts.size >= MAX_CATALYSTS
-                catalyst = Catalyst.new(
+                catalyst = Legion::Extensions::Agentic::Learning::Catalyst::Helpers::Catalyst.new(
                   catalyst_type: catalyst_type.to_sym,
                   domain:        domain,
                   potency:       potency,
@@ -38,7 +38,7 @@ module Legion
                 end
 
                 evict_oldest_reaction if @reactions.size >= MAX_REACTIONS
-                reaction = Reaction.new(
+                reaction = Legion::Extensions::Agentic::Learning::Catalyst::Helpers::Reaction.new(
                   reaction_type:     reaction_type.to_sym,
                   reactants:         reactants,
                   activation_energy: activation_energy

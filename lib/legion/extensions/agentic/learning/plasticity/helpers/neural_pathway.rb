@@ -9,7 +9,7 @@ module Legion
         module Plasticity
           module Helpers
             class NeuralPathway
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Plasticity::Helpers::Constants
 
               attr_reader :id, :label, :pathway_type, :strength, :plasticity,
                           :activation_count, :created_at

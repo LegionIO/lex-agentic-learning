@@ -10,7 +10,7 @@ module Legion
               attr_reader :id, :question, :domain, :gap_type, :explorations, :created_at
               attr_accessor :urgency, :satisfaction, :resolved_at
 
-              def initialize(id:, question:, domain:, gap_type:, urgency: Constants::DEFAULT_URGENCY)
+              def initialize(id:, question:, domain:, gap_type:, urgency: Legion::Extensions::Agentic::Learning::EpistemicCuriosity::Helpers::Constants::DEFAULT_URGENCY)
                 @id           = id
                 @question     = question
                 @domain       = domain
@@ -24,7 +24,7 @@ module Legion
 
               def explore!
                 @explorations += 1
-                @urgency = (@urgency + Constants::URGENCY_BOOST).clamp(0.0, 1.0)
+                @urgency = (@urgency + Legion::Extensions::Agentic::Learning::EpistemicCuriosity::Helpers::Constants::URGENCY_BOOST).clamp(0.0, 1.0)
                 self
               end
 
@@ -34,15 +34,17 @@ module Legion
               end
 
               def resolved?
-                @satisfaction >= Constants::SATISFACTION_THRESHOLD
+                @satisfaction >= Legion::Extensions::Agentic::Learning::EpistemicCuriosity::Helpers::Constants::SATISFACTION_THRESHOLD
               end
 
               def urgency_label
-                Constants::URGENCY_LABELS.find { |entry| entry[:range].cover?(@urgency) }&.fetch(:label, :mild) || :mild
+                Legion::Extensions::Agentic::Learning::EpistemicCuriosity::Helpers::Constants::URGENCY_LABELS.find do |entry|
+                  entry[:range].cover?(@urgency)
+                end&.fetch(:label, :mild) || :mild
               end
 
               def decay!
-                @urgency = (@urgency - Constants::URGENCY_DECAY).clamp(0.0, 1.0)
+                @urgency = (@urgency - Legion::Extensions::Agentic::Learning::EpistemicCuriosity::Helpers::Constants::URGENCY_DECAY).clamp(0.0, 1.0)
                 self
               end
 

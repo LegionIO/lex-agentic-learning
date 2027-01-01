@@ -7,7 +7,7 @@ module Legion
         module Hebbian
           module Helpers
             class AssemblyNetwork
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Hebbian::Helpers::Constants
 
               attr_reader :units, :assemblies, :activation_history
 
@@ -22,7 +22,7 @@ module Legion
                 return @units[id] if @units.key?(id)
                 return nil if @units.size >= MAX_UNITS
 
-                @units[id] = Unit.new(id: id, domain: domain)
+                @units[id] = Legion::Extensions::Agentic::Learning::Hebbian::Helpers::Unit.new(id: id, domain: domain)
               end
 
               def activate_unit(id:, level: 1.0)
@@ -172,7 +172,7 @@ module Legion
               def create_assembly(member_ids)
                 @assembly_counter += 1
                 id = :"assembly_#{@assembly_counter}"
-                @assemblies[id] = Assembly.new(id: id, member_ids: member_ids)
+                @assemblies[id] = Legion::Extensions::Agentic::Learning::Hebbian::Helpers::Assembly.new(id: id, member_ids: member_ids)
                 @assemblies[id].activate
                 prune_assemblies if @assemblies.size > MAX_ASSEMBLIES
               end

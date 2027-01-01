@@ -11,10 +11,10 @@ module Legion
       module Learning
         module EpistemicCuriosity
           class Client
-            include Runners::EpistemicCuriosity
+            include Legion::Extensions::Agentic::Learning::EpistemicCuriosity::Runners::EpistemicCuriosity
 
             def initialize(**)
-              @engine = Helpers::CuriosityEngine.new
+              @engine = Legion::Extensions::Agentic::Learning::EpistemicCuriosity::Helpers::CuriosityEngine.new
             end
 
             private

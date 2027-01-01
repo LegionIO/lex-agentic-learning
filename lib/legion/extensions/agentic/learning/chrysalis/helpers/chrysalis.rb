@@ -38,7 +38,7 @@ module Legion
                 true
               end
 
-              def transform!(rate = Helpers::Constants::TRANSFORMATION_RATE)
+              def transform!(rate = Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Constants::TRANSFORMATION_RATE)
                 return false if @stage == :butterfly
 
                 @transformation_progress = (@transformation_progress + rate).clamp(0.0, 1.0).round(10)
@@ -48,13 +48,13 @@ module Legion
               end
 
               def emerge!(force: false)
-                if @transformation_progress >= Helpers::Constants::EMERGENCE_THRESHOLD
+                if @transformation_progress >= Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Constants::EMERGENCE_THRESHOLD
                   @stage  = :butterfly
                   @beauty = 1.0
                 elsif force
                   @premature = true
                   @stage     = :butterfly
-                  @beauty    = (@beauty - Helpers::Constants::PREMATURE_PENALTY).clamp(0.0, 1.0).round(10)
+                  @beauty    = (@beauty - Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Constants::PREMATURE_PENALTY).clamp(0.0, 1.0).round(10)
                 else
                   return false
                 end
@@ -62,7 +62,7 @@ module Legion
               end
 
               def decay_protection!
-                @protection = (@protection - Helpers::Constants::PROTECTION_DECAY).clamp(0.0, 1.0).round(10)
+                @protection = (@protection - Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Constants::PROTECTION_DECAY).clamp(0.0, 1.0).round(10)
               end
 
               def disturb!(force)
@@ -87,11 +87,15 @@ module Legion
               end
 
               def stage_label
-                Helpers::Constants.label_for(Helpers::Constants::STAGE_LABELS, @transformation_progress)
+                Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Constants.label_for(
+                  Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Constants::STAGE_LABELS, @transformation_progress
+                )
               end
 
               def beauty_label
-                Helpers::Constants.label_for(Helpers::Constants::BEAUTY_LABELS, @beauty)
+                Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Constants.label_for(
+                  Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Constants::BEAUTY_LABELS, @beauty
+                )
               end
 
               def to_h
@@ -124,9 +128,9 @@ module Legion
                                  else
                                    :larva
                                  end
-                current_rank  = Helpers::Constants::LIFE_STAGES.index(@stage) || 0
-                progress_rank = Helpers::Constants::LIFE_STAGES.index(progress_stage) || 0
-                @stage = Helpers::Constants::LIFE_STAGES[[current_rank, progress_rank].max]
+                current_rank  = Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Constants::LIFE_STAGES.index(@stage) || 0
+                progress_rank = Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Constants::LIFE_STAGES.index(progress_stage) || 0
+                @stage = Legion::Extensions::Agentic::Learning::Chrysalis::Helpers::Constants::LIFE_STAGES[[current_rank, progress_rank].max]
               end
             end
           end

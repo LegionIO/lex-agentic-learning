@@ -24,7 +24,7 @@ module Legion
                   action: action, domain: domain
                 )
 
-                return result unless result.is_a?(Helpers::Production)
+                return result unless result.is_a?(Legion::Extensions::Agentic::Learning::Procedural::Helpers::Production)
 
                 log.debug '[procedural_learning] production added ' \
                           "skill=#{skill_id[0..7]} condition=#{condition}"
@@ -85,7 +85,7 @@ module Legion
               private
 
               def engine
-                @engine ||= Helpers::LearningEngine.new
+                @engine ||= Legion::Extensions::Agentic::Learning::Procedural::Helpers::LearningEngine.new
               end
             end
           end

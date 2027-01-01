@@ -7,7 +7,7 @@ module Legion
         module Procedural
           module Helpers
             class LearningEngine
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Procedural::Helpers::Constants
 
               attr_reader :history
 
@@ -20,7 +20,7 @@ module Legion
               def create_skill(name:, domain:)
                 evict_oldest_skill if @skills.size >= MAX_SKILLS
 
-                skill = Skill.new(name: name, domain: domain)
+                skill = Legion::Extensions::Agentic::Learning::Procedural::Helpers::Skill.new(name: name, domain: domain)
                 @skills[skill.id] = skill
                 record_history(:skill_created, skill.id)
                 skill
@@ -31,7 +31,7 @@ module Legion
                 return { success: false, reason: :skill_not_found } unless skill
                 return { success: false, reason: :max_productions } if @productions.size >= MAX_PRODUCTIONS
 
-                production = Production.new(
+                production = Legion::Extensions::Agentic::Learning::Procedural::Helpers::Production.new(
                   condition: condition, action: action,
                   domain: domain, skill_id: skill_id
                 )

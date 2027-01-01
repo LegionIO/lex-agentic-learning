@@ -9,7 +9,7 @@ module Legion
         module Plasticity
           module Runners
             module CognitivePlasticity
-              include Helpers::Constants
+              include Legion::Extensions::Agentic::Learning::Plasticity::Helpers::Constants
 
               include Legion::Logging::Helper
               include Legion::Extensions::Helpers::Lex if defined?(Legion::Extensions::Helpers::Lex)
@@ -100,7 +100,7 @@ module Legion
               private
 
               def default_engine
-                @default_engine ||= Helpers::PlasticityEngine.new
+                @default_engine ||= Legion::Extensions::Agentic::Learning::Plasticity::Helpers::PlasticityEngine.new
               end
             end
           end

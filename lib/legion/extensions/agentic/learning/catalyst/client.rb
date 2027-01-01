@@ -6,7 +6,7 @@ module Legion
       module Learning
         module Catalyst
           class Client
-            include Runners::CognitiveCatalyst
+            include Legion::Extensions::Agentic::Learning::Catalyst::Runners::CognitiveCatalyst
           end
         end
       end

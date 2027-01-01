@@ -13,12 +13,12 @@ module Legion
         module Curiosity
           # Standalone client for curiosity operations without the full framework.
           class Client
-            include Runners::Curiosity
+            include Legion::Extensions::Agentic::Learning::Curiosity::Runners::Curiosity
 
             attr_reader :wonder_store
 
             def initialize(store: nil, **)
-              @wonder_store = store || Helpers::WonderStore.new
+              @wonder_store = store || Legion::Extensions::Agentic::Learning::Curiosity::Helpers::WonderStore.new
             end
           end
         end

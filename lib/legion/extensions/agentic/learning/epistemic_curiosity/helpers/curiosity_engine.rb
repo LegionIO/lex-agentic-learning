@@ -12,13 +12,16 @@ module Legion
                 @counter = 0
               end
 
-              def create_gap(question:, domain:, gap_type: :factual, urgency: Constants::DEFAULT_URGENCY)
-                prune_resolved if @gaps.size >= Constants::MAX_GAPS
-                return { created: false, reason: :at_capacity } if @gaps.size >= Constants::MAX_GAPS
+              def create_gap(question:, domain:, gap_type: :factual, urgency: Legion::Extensions::Agentic::Learning::EpistemicCuriosity::Helpers::Constants::DEFAULT_URGENCY)
+                prune_resolved if @gaps.size >= Legion::Extensions::Agentic::Learning::EpistemicCuriosity::Helpers::Constants::MAX_GAPS
+                if @gaps.size >= Legion::Extensions::Agentic::Learning::EpistemicCuriosity::Helpers::Constants::MAX_GAPS
+                  return { created: false, reason: :at_capacity }
+                end
 
-                gap_type = :factual unless Constants::GAP_TYPES.include?(gap_type)
+                gap_type = :factual unless Legion::Extensions::Agentic::Learning::EpistemicCuriosity::Helpers::Constants::GAP_TYPES.include?(gap_type)
                 id       = next_id
-                gap      = KnowledgeGap.new(id: id, question: question, domain: domain, gap_type: gap_type, urgency: urgency)
+                gap      = Legion::Extensions::Agentic::Learning::EpistemicCuriosity::Helpers::KnowledgeGap.new(id: id, question: question, domain: domain,
+                                                                                                                gap_type: gap_type, urgency: urgency)
                 @gaps[id] = gap
                 { created: true, gap: gap.to_h }
               end

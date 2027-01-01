@@ -6,10 +6,10 @@ module Legion
       module Learning
         module Fermentation
           class Client
-            include Runners::CognitiveFermentation
+            include Legion::Extensions::Agentic::Learning::Fermentation::Runners::CognitiveFermentation
 
             def initialize
-              @default_engine = Helpers::FermentationEngine.new
+              @default_engine = Legion::Extensions::Agentic::Learning::Fermentation::Helpers::FermentationEngine.new
             end
           end
         end

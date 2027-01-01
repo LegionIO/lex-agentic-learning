@@ -399,8 +399,10 @@ the rows in insertion order. Each includes `id`, `runner_class`, `function`,
 boolean `success` and `at` in UTC epoch seconds. `invocation_count` counts the
 retained receipts. An empty successful read means no evidence. A disabled policy,
 missing store, failed read or inconsistent history returns `success: false` and
-a reason. Mind Growth can use this history for a technical check. It supplies
-no human preference, consent or grade of usefulness.
+a reason. Incomplete collections, mismatched counts and changed row order report
+`incomplete_history`; they never become a healthy empty result. Mind Growth can
+use this history for a technical check. It supplies no human preference, consent
+or grade of usefulness.
 
 The host observer supplies `outcome_code` when available and the actual
 `task_reference: { task_id:, attempt_id:, scope_sha256: }`. The code is a bounded
@@ -413,6 +415,20 @@ updates and non-durable lessons retain their existing behavior. A pending retry
 uses the first delivery's frozen values, not substituted caller metadata.
 Malformed diagnostic envelopes cannot become tracked evidence. Older receipts
 remain readable without manufactured references.
+
+The runner also accepts the native `event_id` alias for `message_id`; supplying
+both requires exact equality. Invalid observation metadata, disabled Learning and
+self-observation are refused before model changes. After restart, a matching
+accepted or pending Apollo receipt suppresses another model update. An accepted
+receipt needs no second write; a pending receipt can retry only its original
+bounded observation and frozen predecessor. A conflicting receipt remains
+unacknowledged.
+
+`outcome_listener.local_events_enabled` defaults to false. The dormant native
+Once actor is ready to receive `task.completed` and `task.failed` after the host
+transfers observation ownership. Its local Dispatch calls preserve the observed
+runner and function, create no new task and check no subtasks. Cancellation retires
+only its own event handles. Keep this flag false while Core owns observation.
 
 To keep a monitor's own receipts from displacing the work it measures,
 pass exact runner and function pairs to the local client.

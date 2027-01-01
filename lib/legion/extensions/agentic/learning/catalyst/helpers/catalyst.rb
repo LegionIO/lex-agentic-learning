@@ -9,7 +9,7 @@ module Legion
         module Catalyst
           module Helpers
             class Catalyst
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Catalyst::Helpers::Constants
 
               attr_reader :id, :catalyst_type, :domain, :potency, :specificity,
                           :uses_count, :created_at

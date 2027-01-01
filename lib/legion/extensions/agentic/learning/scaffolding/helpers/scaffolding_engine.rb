@@ -7,7 +7,7 @@ module Legion
         module Scaffolding
           module Helpers
             class ScaffoldingEngine
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Scaffolding::Helpers::Constants
 
               attr_reader :scaffolds
 
@@ -18,7 +18,7 @@ module Legion
               def create_scaffold(skill_name:, domain:, competence: nil)
                 trim_scaffolds if @scaffolds.size >= MAX_SCAFFOLDS
                 comp = competence.nil? ? DEFAULT_COMPETENCE : competence
-                scaffold = Scaffold.new(skill_name: skill_name, domain: domain, competence: comp)
+                scaffold = Legion::Extensions::Agentic::Learning::Scaffolding::Helpers::Scaffold.new(skill_name: skill_name, domain: domain, competence: comp)
                 @scaffolds[scaffold.id] = scaffold
                 scaffold
               end

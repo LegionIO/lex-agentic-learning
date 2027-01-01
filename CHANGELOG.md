@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.28] - 2027-01-01
+
+### Fixed
+- Validate canonical event identity and bounded technical observations before changing shared learning models.
+- Reconcile Apollo's accepted and pending receipts before model updates after restart, retaining the original publication predecessor.
+- Distinguish unavailable, invalid and incomplete technical history, including mismatched counts and row order.
+- Load the remaining Catalyst, Fermentation and Plasticity entrypoints through gem-rooted require paths.
+- Fully qualify inherited sibling Ruby references while preserving their existing classes, constants and caller signatures.
+
+### Added
+- Prepare native committed-event observation through a cancellable Once actor and bounded local Dispatch. The new `outcome_listener.local_events_enabled` setting defaults to false until the host transfers observation ownership.
+
 ## [0.1.27] - 2026-12-31
 
 ### Fixed

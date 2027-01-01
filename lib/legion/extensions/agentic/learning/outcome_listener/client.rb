@@ -52,10 +52,7 @@ module Legion
                 scope: { access_scope: 'private', latest: true, inferences: false, owner: :none }, order: :id_desc,
                 exclude_situations: excluded, scan_limit: excluded.empty? ? nil : scan_limit
               )
-              unless complete_history?(response: response)
-                reason = response.is_a?(Hash) && response[:error] == :protected_history ? :invalid_history : :storage_error
-                return unavailable_outcomes(reason: reason)
-              end
+              return unavailable_outcomes(reason: history_failure(response: response)) unless complete_history?(response: response)
 
               read_outcomes(rows: response[:results], source: source)
             rescue IOError, SystemCallError => e
@@ -64,6 +61,16 @@ module Legion
             end
 
             private
+
+            def history_failure(response:, **)
+              return :storage_error unless response.is_a?(Hash)
+
+              case response[:error]
+              when :not_started, :source_changed then :unavailable
+              when :protected_history then :invalid_history
+              else response[:success] == true ? :incomplete_history : :storage_error
+              end
+            end
 
             def excluded_situations(operations:)
               raise ArgumentError, 'exclude_operations must be an array of runner and function pairs' unless operations.is_a?(Array)

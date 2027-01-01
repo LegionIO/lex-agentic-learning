@@ -77,7 +77,7 @@ module Legion
               private
 
               def habit_store
-                @habit_store ||= Helpers::HabitStore.new
+                @habit_store ||= Legion::Extensions::Agentic::Learning::Habit::Helpers::HabitStore.new
               end
             end
           end

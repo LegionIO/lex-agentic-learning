@@ -79,7 +79,7 @@ module Legion
               private
 
               def rate_model
-                @rate_model ||= Helpers::RateModel.new
+                @rate_model ||= Legion::Extensions::Agentic::Learning::LearningRate::Helpers::RateModel.new
               end
             end
           end

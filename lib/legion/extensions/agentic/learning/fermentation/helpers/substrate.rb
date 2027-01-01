@@ -7,7 +7,7 @@ module Legion
         module Fermentation
           module Helpers
             class Substrate
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Fermentation::Helpers::Constants
 
               attr_reader :id, :substrate_type, :domain, :content, :potency,
                           :maturity, :volatility, :stage, :created_at, :catalysts_applied

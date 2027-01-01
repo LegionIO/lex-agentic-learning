@@ -7,7 +7,7 @@ module Legion
         module Fermentation
           module Helpers
             class Batch
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Fermentation::Helpers::Constants
 
               attr_reader :id, :domain, :substrates, :created_at
 

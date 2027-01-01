@@ -9,7 +9,7 @@ module Legion
         module Scaffolding
           module Helpers
             class Scaffold
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Scaffolding::Helpers::Constants
 
               attr_reader :id, :skill_name, :domain, :competence, :support_level,
                           :task_history, :practice_count, :created_at, :last_practiced_at

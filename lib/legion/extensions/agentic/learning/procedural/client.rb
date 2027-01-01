@@ -6,10 +6,10 @@ module Legion
       module Learning
         module Procedural
           class Client
-            include Runners::ProceduralLearning
+            include Legion::Extensions::Agentic::Learning::Procedural::Runners::ProceduralLearning
 
             def initialize(engine: nil)
-              @engine = engine || Helpers::LearningEngine.new
+              @engine = engine || Legion::Extensions::Agentic::Learning::Procedural::Helpers::LearningEngine.new
             end
           end
         end

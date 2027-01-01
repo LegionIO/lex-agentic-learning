@@ -31,7 +31,7 @@ module Legion
               def ferment(substrate_id:, rate: nil, engine: nil, **)
                 eng = engine || @default_engine
                 sub = eng.ferment(substrate_id: substrate_id,
-                                  rate:         rate || Helpers::Constants::MATURATION_RATE)
+                                  rate:         rate || Legion::Extensions::Agentic::Learning::Fermentation::Helpers::Constants::MATURATION_RATE)
                 unless sub
                   log.warn('Fermentation declined reason=substrate_not_found')
                   return { success: false, error: 'substrate not found' }
@@ -56,7 +56,7 @@ module Legion
               def ferment_all(rate: nil, engine: nil, **)
                 eng = engine || @default_engine
                 started = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
-                eng.ferment_all!(rate: rate || Helpers::Constants::MATURATION_RATE)
+                eng.ferment_all!(rate: rate || Legion::Extensions::Agentic::Learning::Fermentation::Helpers::Constants::MATURATION_RATE)
                 duration = ((::Process.clock_gettime(::Process::CLOCK_MONOTONIC) - started) * 1000).round(2)
                 log.info("Fermentation cycle completed duration_ms=#{duration}")
                 { success: true }

@@ -9,7 +9,7 @@ module Legion
         module Procedural
           module Helpers
             class Skill
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Procedural::Helpers::Constants
 
               attr_reader :id, :name, :domain, :proficiency, :practice_count,
                           :stage, :productions, :created_at, :last_practiced_at

@@ -2,13 +2,13 @@
 
 require 'securerandom'
 
-require_relative 'catalyst/version'
-require_relative 'catalyst/helpers/constants'
-require_relative 'catalyst/helpers/catalyst'
-require_relative 'catalyst/helpers/reaction'
-require_relative 'catalyst/helpers/catalyst_engine'
-require_relative 'catalyst/runners/cognitive_catalyst'
-require_relative 'catalyst/client'
+require 'legion/extensions/agentic/learning/catalyst/version'
+require 'legion/extensions/agentic/learning/catalyst/helpers/constants'
+require 'legion/extensions/agentic/learning/catalyst/helpers/catalyst'
+require 'legion/extensions/agentic/learning/catalyst/helpers/reaction'
+require 'legion/extensions/agentic/learning/catalyst/helpers/catalyst_engine'
+require 'legion/extensions/agentic/learning/catalyst/runners/cognitive_catalyst'
+require 'legion/extensions/agentic/learning/catalyst/client'
 
 module Legion
   module Extensions

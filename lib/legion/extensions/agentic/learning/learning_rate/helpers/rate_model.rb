@@ -7,7 +7,7 @@ module Legion
         module LearningRate
           module Helpers
             class RateModel
-              include Constants
+              include Legion::Extensions::Agentic::Learning::LearningRate::Helpers::Constants
 
               attr_reader :rates, :accuracy_buffers, :rate_history
 

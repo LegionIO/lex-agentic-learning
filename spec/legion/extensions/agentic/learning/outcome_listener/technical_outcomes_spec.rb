@@ -60,7 +60,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
        { publication_stage: :prepare, publication_reason: :publication_history_unavailable, publication_complete: false }],
       [:prepare, { success: true, complete: false, results: [] },
        { publication_stage: :prepare, publication_check: :complete_history, publication_complete: false }],
-      [:prepare, { success: true, complete: true, results: [], publication_head: nil,
+      [:prepare, { success: true, complete: true, results: [], count: 0, publication_head: nil,
                    publication_receipt: { event_id: 'different', predecessor_event_id: nil } },
        { publication_stage: :receipt_validation, publication_check: :event_task_content }],
       [:write, { success: false, error: :publication_predecessor_mismatch, publication_status: :unresolved },
@@ -155,8 +155,10 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
       { task_reference: nil, outcome_code: 'validation_failed' }
     ]
     invalid.each_with_index do |fields, index|
-      client.process_outcome(**receipt, **fields, message_id: Digest::SHA256.hexdigest("invalid-observation-#{index}"))
+      expect(client.process_outcome(**receipt, **fields,
+message_id: Digest::SHA256.hexdigest("invalid-observation-#{index}"))).to include(reason: :invalid_observation)
     end
+    expect(described_class.meta_client.meta_learning_stats[:episode_count]).to eq(0)
     expect(client.technical_outcomes).to include(success: true, invocation_count: 0, outcomes: [])
     expect(knowledge.select_map(:content).join).not_to include('private diagnostic body')
   end
@@ -164,11 +166,34 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
   it 'deduplicates replays across restarts and keeps the first write timestamp' do
     client.process_outcome(**receipt)
     described_class.reset!
-    client.process_outcome(**receipt)
+    expect(Legion::Apollo::Local).not_to receive(:ingest)
+    expect(client.process_outcome(**receipt)).to include(skipped: true, updates: {}, reason: :duplicate_outcome, lesson_status: :deduplicated)
+    expect(described_class.meta_client.meta_learning_stats[:episode_count]).to eq(0)
     rows = knowledge.order(:id).all
     expect(rows.last[:content]).to eq(rows.first[:content])
     expect(rows.size).to eq(1)
     expect(client.technical_outcomes).to include(invocation_count: 1, outcomes: [hash_including(at: timestamp.to_i)])
+  end
+
+  it 'keeps an accepted older event superseded after restart without replaying its models or writer' do
+    client.process_outcome(**receipt)
+    client.process_outcome(**receipt, status: 'task.completed', message_id: Digest::SHA256.hexdigest('recovered'))
+    described_class.reset!
+    expect(Legion::Apollo::Local).not_to receive(:ingest)
+    expect(client.process_outcome(**receipt)).to include(skipped: true, updates: {}, lesson_status: :superseded)
+    expect(described_class.meta_client.meta_learning_stats[:episode_count]).to eq(0)
+    expect(knowledge.count).to eq(2)
+  end
+
+  it 'withholds conflicting event content or task references before models after restart' do
+    client.process_outcome(**receipt)
+    expect(Legion::Apollo::Local).not_to receive(:ingest)
+    [{ status: 'task.completed' }, { task_reference: receipt[:task_reference].merge(attempt_id: 'other-attempt') }].each do |fields|
+      described_class.reset!
+      expect(client.process_outcome(**receipt, **fields)).to include(skipped: true, updates: {}, lesson_status: :unacknowledged)
+      expect(described_class.meta_client.meta_learning_stats[:episode_count]).to eq(0)
+    end
+    expect(knowledge.count).to eq(1)
   end
   it 'keeps tracked receipt content stable when confidence changes across restart' do
     expect(client.process_outcome(**receipt)).to include(lesson_status: :stored)
@@ -283,7 +308,8 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
   end
 
   it 'marks failed or unacknowledged publication separately from successful model learning' do
-    allow(Legion::Apollo::Local).to receive(:ingest).and_return({ success: false }, nil, { success: true, mode: :deduplicated, publication_status: :accepted })
+    allow(Legion::Apollo::Local).to receive(:ingest).and_return({ success: false }, nil,
+                                                                { success: true, mode: :deduplicated, id: 42, publication_status: :accepted })
     expect(client.process_outcome(**receipt)).to include(success: true, lesson_status: :unacknowledged)
     expect(client.process_outcome(**receipt, message_id: 'legacy')).to include(success: true, lesson_status: :unacknowledged)
     expect(client.process_outcome(**receipt, message_id: 'prior')).to include(success: true, lesson_status: :deduplicated)
@@ -333,7 +359,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
       duplicate = described_class.new.process_outcome(**receipt)
       expect(duplicate).to include(reason: :duplicate_outcome)
       expect(duplicate).not_to have_key(:lesson_status)
-      { success: true, mode: :deduplicated, publication_status: :accepted }
+      { success: true, mode: :deduplicated, id: 42, publication_status: :accepted }
     end
     expect(client.process_outcome(**receipt)).to include(lesson_status: :deduplicated)
     expect(client.process_outcome(**receipt)).not_to have_key(:lesson_status)
@@ -378,7 +404,8 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
     expect(rows.size).to eq(1)
     expect(client.process_outcome(**first)).not_to have_key(:lesson_status)
     described_class.reset!
-    expect(client.process_outcome(**first)).to include(lesson_status: :unacknowledged)
+    expect(client.process_outcome(**first)).to include(skipped: true, updates: {}, lesson_status: :unacknowledged)
+    expect(described_class.meta_client.meta_learning_stats[:episode_count]).to eq(0)
     expect(knowledge.count).to eq(1)
   ensure
     release&.push(true)
@@ -424,14 +451,36 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client, '
     expect(client.process_outcome(**receipt)).to include(success: true, lesson_status: :unacknowledged)
     expect(client.process_outcome(**receipt)).to include(skipped: true, lesson_status: :unacknowledged)
     expect(Legion::Apollo::Local).to have_received(:query_by_tags).once
+    expect(described_class.processed_outcomes.values.first).to include(publication_prepared: false)
   end
 
   it 'rejects incomplete scoped reads and older optional providers without broadening the query' do
     allow(Legion::Apollo::Local).to receive(:query_by_tags).and_return(success: true, results: [])
-    expect(client.technical_outcomes).to include(success: false, reason: :storage_error)
+    expect(client.technical_outcomes).to include(success: false, reason: :incomplete_history)
     allow(Gem.loaded_specs.fetch('legion-apollo')).to receive(:version).and_return(Gem::Version.new('0.5.20'))
     expect(client.technical_outcomes).to include(success: false, reason: :unavailable)
     expect(Legion::Apollo::Local).to have_received(:query_by_tags).once
+  end
+
+  it 'preserves typed history failures and rejects incomplete collections instead of measuring emptiness' do
+    { not_started: :unavailable, source_changed: :unavailable, protected_history: :invalid_history, storage_error: :storage_error }.each do |error, reason|
+      allow(Legion::Apollo::Local).to receive(:query_by_tags).and_return(success: false, complete: false, results: [], count: 0, error: error)
+      expect(client.technical_outcomes).to eq(success: false, reason: reason, outcomes: [], invocation_count: 0)
+    end
+    [{ success: true, complete: false, results: [], count: 0 }, { success: true, complete: true, results: [], count: 1 }].each do |response|
+      allow(Legion::Apollo::Local).to receive(:query_by_tags).and_return(response)
+      expect(client.technical_outcomes).to include(success: false, reason: :incomplete_history)
+    end
+  end
+
+  it 'requires the original descending ID window even when row timestamps are equal' do
+    client.process_outcome(**receipt)
+    client.process_outcome(**receipt, message_id: Digest::SHA256.hexdigest('next'))
+    allow(Legion::Apollo::Local).to receive(:query_by_tags).and_wrap_original do |original, **options|
+      response = original.call(**options)
+      response.merge(results: response.fetch(:results).reverse)
+    end
+    expect(client.technical_outcomes).to include(success: false, reason: :incomplete_history)
   end
 
   it 'keeps source scopes independent and never holds a Learning lock during a native read or write' do

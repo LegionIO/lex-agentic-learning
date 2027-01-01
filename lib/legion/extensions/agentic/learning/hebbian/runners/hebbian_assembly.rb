@@ -25,7 +25,7 @@ module Legion
 
               def query_weight(from:, to:, **)
                 w = network.query_weight(from: from, to: to)
-                label = Helpers::Constants::WEIGHT_LABELS.each { |range, l| break l if range.cover?(w) }
+                label = Legion::Extensions::Agentic::Learning::Hebbian::Helpers::Constants::WEIGHT_LABELS.each { |range, l| break l if range.cover?(w) }
                 label = :nascent unless label.is_a?(Symbol)
                 log.debug "[hebbian] weight: #{from}->#{to} = #{w}"
                 { success: true, from: from, to: to, weight: w.round(4), label: label }
@@ -83,7 +83,7 @@ module Legion
               private
 
               def network
-                @network ||= Helpers::AssemblyNetwork.new
+                @network ||= Legion::Extensions::Agentic::Learning::Hebbian::Helpers::AssemblyNetwork.new
               end
             end
           end

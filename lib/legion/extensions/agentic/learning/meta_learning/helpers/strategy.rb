@@ -9,7 +9,7 @@ module Legion
         module MetaLearning
           module Helpers
             class Strategy
-              include Constants
+              include Legion::Extensions::Agentic::Learning::MetaLearning::Helpers::Constants
 
               attr_reader :id, :name, :strategy_type, :usage_count,
                           :success_count, :domains_used, :created_at

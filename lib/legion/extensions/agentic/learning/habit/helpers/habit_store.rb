@@ -7,7 +7,7 @@ module Legion
         module Habit
           module Helpers
             class HabitStore
-              include Constants
+              include Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants
 
               MAX_BUFFER_SIZE = 50
 
@@ -28,7 +28,10 @@ module Legion
                 actions    = @action_buffer.map { |e| e[:action] }
                 ctx        = @action_buffer.last&.dig(:context) || {}
 
-                (Constants::MIN_SEQUENCE_LENGTH..Constants::MAX_SEQUENCE_LENGTH).each do |len|
+                (
+                  Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants::MIN_SEQUENCE_LENGTH..
+                  Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants::MAX_SEQUENCE_LENGTH
+                ).each do |len|
                   next if actions.size < len
 
                   process_length(len, actions, ctx, new_habits)
@@ -79,7 +82,7 @@ module Legion
 
               def stats
                 habits_list  = @habits.values
-                per_maturity = Constants::MATURITY_STAGES.to_h { |s| [s, 0] }
+                per_maturity = Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants::MATURITY_STAGES.to_h { |s| [s, 0] }
                 habits_list.each { |h| per_maturity[h.maturity] += 1 }
                 avg_strength = habits_list.empty? ? 0.0 : habits_list.sum(&:strength) / habits_list.size
                 oldest       = habits_list.min_by(&:created_at)
@@ -87,7 +90,7 @@ module Legion
               end
 
               def evict_if_needed
-                return unless @habits.size > Constants::MAX_HABITS
+                return unless @habits.size > Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants::MAX_HABITS
 
                 weakest_id = @habits.min_by { |_id, h| h.strength }.first
                 @habits.delete(weakest_id)
@@ -97,7 +100,7 @@ module Legion
 
               def process_length(len, actions, ctx, new_habits)
                 count_subsequences(actions, len).each do |subseq, count|
-                  next if count < Constants::CHUNKING_THRESHOLD
+                  next if count < Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants::CHUNKING_THRESHOLD
 
                   record_or_reinforce(subseq, count, ctx, new_habits)
                 end
@@ -119,7 +122,7 @@ module Legion
               end
 
               def create_habit(subseq, count, ctx, new_habits)
-                habit = ActionSequence.new(actions: subseq, context: ctx)
+                habit = Legion::Extensions::Agentic::Learning::Habit::Helpers::ActionSequence.new(actions: subseq, context: ctx)
                 (count - 1).times { habit.record_execution(success: true) }
                 @habits[habit.id] = habit
                 evict_if_needed
@@ -130,7 +133,7 @@ module Legion
                 habit_a = @habits[id_a]
                 habit_b = @habits[id_b]
                 return false unless habit_a && habit_b
-                return false if habit_a.similarity(habit_b) < Constants::SIMILARITY_THRESHOLD
+                return false if habit_a.similarity(habit_b) < Legion::Extensions::Agentic::Learning::Habit::Helpers::Constants::SIMILARITY_THRESHOLD
 
                 @habits.delete(habit_a.strength >= habit_b.strength ? id_b : id_a)
                 true

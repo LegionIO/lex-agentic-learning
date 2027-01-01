@@ -6,7 +6,7 @@ module Legion
       module Learning
         module Plasticity
           class Client
-            include Runners::CognitivePlasticity
+            include Legion::Extensions::Agentic::Learning::Plasticity::Runners::CognitivePlasticity
           end
         end
       end

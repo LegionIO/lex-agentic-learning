@@ -14,7 +14,9 @@ module Legion
               def new_wonder(question:, domain: :general, gap_type: :unknown,
                              salience: 0.5, information_gain: 0.5,
                              source_trace_ids: [], emotional_valence: {})
-                raise ArgumentError, "invalid gap_type: #{gap_type}" unless Constants::GAP_TYPES.include?(gap_type)
+                unless Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::GAP_TYPES.include?(gap_type)
+                  raise ArgumentError, "invalid gap_type: #{gap_type}"
+                end
 
                 {
                   wonder_id:         SecureRandom.uuid,
@@ -43,15 +45,15 @@ module Legion
 
               def stale?(wonder)
                 age = Time.now.utc - wonder[:created_at]
-                age > Constants::WONDER_STALE_THRESHOLD
+                age > Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::WONDER_STALE_THRESHOLD
               end
 
               def explorable?(wonder)
                 return false if wonder[:resolved]
-                return false if wonder[:attempts] >= Constants::MAX_EXPLORATION_ATTEMPTS
+                return false if wonder[:attempts] >= Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::MAX_EXPLORATION_ATTEMPTS
 
                 if wonder[:last_explored_at]
-                  cooldown = Constants::EXPLORATION_COOLDOWN * (2**[wonder[:attempts] - 1, 0].max)
+                  cooldown = Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::EXPLORATION_COOLDOWN * (2**[wonder[:attempts] - 1, 0].max)
                   return false if (Time.now.utc - wonder[:last_explored_at]) < cooldown
                 end
 
@@ -61,7 +63,7 @@ module Legion
               def decay_salience(wonder, hours_elapsed: 1.0)
                 return wonder if wonder[:resolved]
 
-                decayed = wonder[:salience] - (Constants::WONDER_DECAY_RATE * hours_elapsed)
+                decayed = wonder[:salience] - (Legion::Extensions::Agentic::Learning::Curiosity::Helpers::Constants::WONDER_DECAY_RATE * hours_elapsed)
                 wonder.merge(salience: [decayed, 0.0].max)
               end
             end

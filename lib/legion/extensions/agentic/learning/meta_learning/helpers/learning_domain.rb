@@ -9,7 +9,7 @@ module Legion
         module MetaLearning
           module Helpers
             class LearningDomain
-              include Constants
+              include Legion::Extensions::Agentic::Learning::MetaLearning::Helpers::Constants
 
               attr_accessor :preferred_strategy
               attr_reader :id, :name, :proficiency, :learning_rate, :episodes_count, :successes, :failures, :related_domains, :created_at

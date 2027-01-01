@@ -11,7 +11,7 @@ module Legion
                                                           Legion::Extensions::Helpers.const_defined?(:Lex, false)
 
               def create_scaffold(skill_name:, domain:, competence: nil, **)
-                comp = competence || Helpers::Constants::DEFAULT_COMPETENCE
+                comp = competence || Legion::Extensions::Agentic::Learning::Scaffolding::Helpers::Constants::DEFAULT_COMPETENCE
                 scaffold = engine.create_scaffold(skill_name: skill_name, domain: domain, competence: comp)
                 log.debug "[cognitive_scaffolding] created: skill=#{skill_name} domain=#{domain} " \
                           "competence=#{scaffold.competence.round(2)} zone=#{scaffold.current_zone}"
@@ -96,7 +96,7 @@ module Legion
               private
 
               def engine
-                @engine ||= Helpers::ScaffoldingEngine.new
+                @engine ||= Legion::Extensions::Agentic::Learning::Scaffolding::Helpers::ScaffoldingEngine.new
               end
             end
           end

@@ -12,10 +12,10 @@ module Legion
       module Learning
         module Hebbian
           class Client
-            include Runners::HebbianAssembly
+            include Legion::Extensions::Agentic::Learning::Hebbian::Runners::HebbianAssembly
 
             def initialize(network: nil, **)
-              @network = network || Helpers::AssemblyNetwork.new
+              @network = network || Legion::Extensions::Agentic::Learning::Hebbian::Helpers::AssemblyNetwork.new
             end
 
             private

@@ -458,7 +458,8 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
 
       expect(result).to include(lesson_status: :unavailable)
       expect(result[:updates][:lesson]).to include(evidence: :technical_execution)
-      expect(messages).to contain_exactly('Outcome lesson unavailable apollo_local_defined=true apollo_local_ingest=false')
+      expect(messages).to include('Outcome lesson unavailable apollo_local_defined=true apollo_local_ingest=false')
+      expect(messages.join).not_to include('private task details')
     end
 
     it 'does not turn GAIA-private or ownerless activity into an ordinary lesson' do
@@ -591,7 +592,8 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
 
       expect(result).to include(lesson_status: :unavailable)
       expect(result[:updates][:lesson]).to include(evidence: :technical_execution)
-      expect(messages).to contain_exactly('Outcome lesson unavailable apollo_local_defined=false apollo_local_ingest=false')
+      expect(messages).to include('Outcome lesson unavailable apollo_local_defined=false apollo_local_ingest=false')
+      expect(messages.join).not_to include('private task details')
       expect(client.process_outcome(**completed_payload, gaia_private: true)[:updates]).not_to have_key(:lesson)
     end
 

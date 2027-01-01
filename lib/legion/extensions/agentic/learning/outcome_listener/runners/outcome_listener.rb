@@ -272,7 +272,17 @@ module Legion
                 result[:lesson_status] = :unavailable
                 # Standalone GAIA can load only the optional local writer. A
                 # reference-only install has the namespace but cannot ingest.
-                return unless defined?(Legion::Apollo::Local) && Legion::Apollo::Local.respond_to?(:ingest)
+                # Record only capability booleans so an unavailable write can
+                # distinguish those states without logging outcome content.
+                local_defined = !defined?(Legion::Apollo::Local).nil?
+                local_ingest = local_defined && Legion::Apollo::Local.respond_to?(:ingest)
+                unless local_ingest
+                  log.debug(
+                    "Outcome lesson unavailable apollo_local_defined=#{local_defined} " \
+                    "apollo_local_ingest=#{local_ingest}"
+                  )
+                  return
+                end
 
                 if receipt
                   publish_tracked_lesson(result: result, payload: payload, receipt: receipt, lesson: lesson, source: source, diagnostics: diagnostics)

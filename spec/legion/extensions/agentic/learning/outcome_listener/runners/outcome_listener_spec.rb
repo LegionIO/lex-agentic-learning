@@ -450,10 +450,9 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
     it 'retains the technical result without publication when only Apollo references are loaded' do
       expect(local_store).not_to respond_to(:ingest)
       messages = []
-      logger = double('outcome listener logger')
+      logger = client.log
       allow(logger).to receive(:debug) { |message| messages << message }
       allow(logger).to receive(:info)
-      allow(described_class).to receive(:log).and_return(logger)
 
       result = client.process_outcome(**completed_payload, result: { body: 'private task details' })
 
@@ -584,10 +583,9 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
       hide_const('Legion::Apollo')
       expect(local_store).not_to receive(:ingest)
       messages = []
-      logger = double('outcome listener logger')
+      logger = client.log
       allow(logger).to receive(:debug) { |message| messages << message }
       allow(logger).to receive(:info)
-      allow(described_class).to receive(:log).and_return(logger)
 
       result = client.process_outcome(**completed_payload, result: { body: 'private task details' })
 

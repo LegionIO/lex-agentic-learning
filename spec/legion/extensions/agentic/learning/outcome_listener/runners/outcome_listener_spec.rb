@@ -449,7 +449,14 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
 
     it 'retains the technical result without publication when only Apollo references are loaded' do
       expect(local_store).not_to respond_to(:ingest)
-      expect(client.process_outcome(**completed_payload)[:updates][:lesson]).to include(evidence: :technical_execution)
+      messages = []
+      allow(described_class.log).to receive(:debug) { |message| messages << message }
+
+      result = client.process_outcome(**completed_payload, result: { body: 'private task details' })
+
+      expect(result).to include(lesson_status: :unavailable)
+      expect(result[:updates][:lesson]).to include(evidence: :technical_execution)
+      expect(messages).to contain_exactly('Outcome lesson unavailable apollo_local_defined=true apollo_local_ingest=false')
     end
 
     it 'does not turn GAIA-private or ownerless activity into an ordinary lesson' do
@@ -573,7 +580,14 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Runners::
     it 'keeps a local-only technical result when the optional Apollo provider is absent' do
       hide_const('Legion::Apollo')
       expect(local_store).not_to receive(:ingest)
-      expect(client.process_outcome(**completed_payload)[:updates][:lesson]).to include(evidence: :technical_execution)
+      messages = []
+      allow(described_class.log).to receive(:debug) { |message| messages << message }
+
+      result = client.process_outcome(**completed_payload, result: { body: 'private task details' })
+
+      expect(result).to include(lesson_status: :unavailable)
+      expect(result[:updates][:lesson]).to include(evidence: :technical_execution)
+      expect(messages).to contain_exactly('Outcome lesson unavailable apollo_local_defined=false apollo_local_ingest=false')
       expect(client.process_outcome(**completed_payload, gaia_private: true)[:updates]).not_to have_key(:lesson)
     end
 

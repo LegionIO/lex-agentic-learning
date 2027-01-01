@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.29] - 2027-01-01
+
+### Fixed
+- Log redacted Local-writer capability booleans when an optional Apollo lesson write is unavailable, distinguishing a missing Local constant from a reference-only Local namespace without exposing outcome content.
+
 ## [0.1.28] - 2027-01-01
 
 ### Fixed

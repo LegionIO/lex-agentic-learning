@@ -11,6 +11,7 @@ module Legion
 
         def self.default_settings(**)
           {
+            enabled:             true,
             write_to_apollo:     true,
             min_lesson_severity: 0.3,
             curiosity:           {
@@ -26,7 +27,7 @@ module Legion
             forecast:            { max_episodes: 256, min_support: 3, input_limit: 256, max_misses: 1, min_consecutive: 2 },
             initiative_attempts: { report_limit: 128, input_limit: 128 },
             outcome_listener:    {
-              enabled: true, local_events_enabled: false, history_limit: 1000, default_difficulty: 0.5, success_confidence: 0.7, failure_confidence: 0.5,
+              enabled: true, local_events_enabled: true, history_limit: 1000, default_difficulty: 0.5, success_confidence: 0.7, failure_confidence: 0.5,
               observer_source: 'system:task_observer', history_scan_limit: 4096
             },
             preference_learning: {

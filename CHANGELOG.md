@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.30] - 2027-01-01
+
+### Changed
+- Enable Learning's native canonical outcome observer by default while preserving an explicit `outcome_listener.local_events_enabled: false` override.
+
 ## [0.1.29] - 2027-01-01
 
 ### Fixed

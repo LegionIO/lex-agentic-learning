@@ -144,7 +144,7 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client do
       expect(callbacks.values).to all(be_empty)
       learning[:outcome_listener][:local_events_enabled] = 'true'
       expect(state.start_observing!).to be_nil
-      expect(Legion::Events).not_to have_received(:on)
+      expect(callbacks.values).to all(be_empty)
     end
 
     it 'replaces only its own handles and preserves the actual operation through bounded native dispatch' do

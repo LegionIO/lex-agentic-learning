@@ -424,11 +424,11 @@ receipt needs no second write; a pending receipt can retry only its original
 bounded observation and frozen predecessor. A conflicting receipt remains
 unacknowledged.
 
-`outcome_listener.local_events_enabled` defaults to false. The dormant native
-Once actor is ready to receive `task.completed` and `task.failed` after the host
-transfers observation ownership. Its local Dispatch calls preserve the observed
-runner and function, create no new task and check no subtasks. Cancellation retires
-only its own event handles. Keep this flag false while Core owns observation.
+`outcome_listener.local_events_enabled` defaults to true. The native Once actor
+receives canonical `task.completed` and `task.failed` events through local Dispatch,
+preserving the observed runner and function while creating no new task and checking
+no subtasks. Cancellation retires only its own event handles. Set this flag to
+explicit `false` when an operator needs the observer disabled.
 
 To keep a monitor's own receipts from displacing the work it measures,
 pass exact runner and function pairs to the local client.

@@ -132,12 +132,19 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client do
       jobs.each(&:call)
     end
 
-    it 'stays dormant by default and refuses invalid explicit activation flags' do
+    it 'starts by default and preserves explicit false and invalid activation overrides' do
+      @registration = state.start_observing!
+      expect(@registration).to be_a(Concurrent::AtomicReference)
+      expect(callbacks.values.map(&:size)).to eq([1, 1])
+      expect(state.stop_observing!(registration: @registration)).to be(true)
+      @registration = nil
+
+      learning[:outcome_listener][:local_events_enabled] = false
       expect(state.start_observing!).to be_nil
-      expect(callbacks).to be_empty
+      expect(callbacks.values).to all(be_empty)
       learning[:outcome_listener][:local_events_enabled] = 'true'
       expect(state.start_observing!).to be_nil
-      expect(Legion::Events).not_to have_received(:on)
+      expect(callbacks.values).to all(be_empty)
     end
 
     it 'replaces only its own handles and preserves the actual operation through bounded native dispatch' do
@@ -195,17 +202,18 @@ RSpec.describe Legion::Extensions::Agentic::Learning::OutcomeListener::Client do
       expect(Legion::Runner).to have_received(:run).with(hash_including(args: hash_including(function: 'grow', status: 'task.exception')))
     end
 
-    it 'keeps the native Once actor dormant and cancels a delayed initial registration' do
+    it 'enables the native Once actor by default and respects explicit false and cancellation' do
       actor_class = Legion::Extensions::Agentic::Learning::OutcomeListener::Actor::OutcomeObserver
       expect(actor_class.superclass).to eq(Legion::Extensions::Actors::Once)
       expect(actor_class.actor_options).to eq(use_runner: false, generate_task: false, check_subtask: false, remote_invocable: false)
       actor = actor_class.new
-      expect(actor.enabled?).to be(false)
+      expect(actor.enabled?).to be(true)
       expect(actor.runner_class).to eq(actor_class)
       expect(actor.runner_function).to eq(:action)
       expect(actor.args).to eq({})
+      learning[:outcome_listener][:local_events_enabled] = false
+      expect(actor.enabled?).to be(false)
       actor.cancel
-      learning[:outcome_listener][:local_events_enabled] = true
       actor.action
       expect(callbacks).to be_empty
       expect(actor.instance_variable_get(:@once_cancelled)).to be(true)
